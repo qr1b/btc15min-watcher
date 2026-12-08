@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BTC 15m Watcher</string>
+    <string name="title_activity_main">BTC 15m Watcher</string>
+    <string name="package_name">com.qr1b.btcwatcher</string>
+    <string name="custom_url_scheme">com.qr1b.btcwatcher</string>
+</resources>

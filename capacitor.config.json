@@ -1,0 +1,6 @@
+{
+  "appId": "com.qr1b.btcwatcher",
+  "appName": "BTC 15m Watcher",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}
