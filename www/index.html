@@ -255,6 +255,14 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
 .panel.swipe-l{animation:swl .18s ease-out}.panel.swipe-r{animation:swr .18s ease-out}
 @keyframes swl{from{transform:translateX(24px);opacity:.4}}@keyframes swr{from{transform:translateX(-24px);opacity:.4}}
 @media (prefers-reduced-motion:reduce){.panel.swipe-l,.panel.swipe-r{animation:none}}
+.chips{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
+.chips button{flex:1;min-width:0;border:1px solid var(--edge);background:var(--inner);color:var(--ink);font:inherit;font-size:13px;font-weight:600;padding:6px 0;border-radius:10px;cursor:pointer}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.heat{width:100%;border-collapse:separate;border-spacing:3px;margin-top:10px;font-size:12px;table-layout:fixed}
+.heat th{font-weight:500;color:var(--mute);padding:2px}
+.heat td{text-align:center;padding:6px 1px;border-radius:8px;cursor:pointer;line-height:1.15;background:var(--inner)}
+.heat td small{display:block;font-size:10px;opacity:.7}
+.heat td.sel{outline:2px solid var(--ink);outline-offset:-2px}
 .pttab{width:100%;border-collapse:collapse;font-size:13px}
 .pttab th{font-weight:500;color:var(--mute);text-align:left;padding:4px 4px;border-bottom:1px solid var(--line)}
 .pttab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -302,6 +310,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
           <label class="stake" title="Paper stake per trade">$<input type="number" id="ptStake" min="1" step="1" inputmode="decimal" aria-label="Paper stake in dollars"></label>
           <button class="pbuy up" id="ptUp">Paper buy Up<small id="ptUpS">--</small></button>
           <button class="pbuy dn" id="ptDn">Paper buy Down<small id="ptDnS">--</small></button>
+          <div class="chips" id="stakeChips"><button data-v="5">$5</button><button data-v="10">$10</button><button data-v="25">$25</button><button data-v="50">$50</button><button data-v="100">$100</button></div>
         </div>
         <a id="mkt" class="tradebtn" target="_blank" rel="noopener">Trade this window on Polymarket ↗</a>
         <div class="ptline"><span id="ptBal">Paper balance --</span><span id="ptToday"></span></div>
@@ -416,6 +425,10 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
         <div class="row"><label for="fast">Fast-move alert</label><input type="range" id="fast" min="0" max="30" step="1"><b id="fastVal">+10 pts / 30s</b></div>
         <div class="hint">Warns when a side jumps this many points in 30 seconds. 0 turns it off.</div>
       </div>
+      <div class="set">
+        <div class="row"><label for="cross">Price-to-beat cross</label><input type="range" id="cross" min="0" max="10" step="1"><b id="crossVal">Off</b></div>
+        <div class="hint">Warns when Bitcoin crosses the price to beat (the leader flips) in the last few minutes. Needs a $3 move past the line, so small wobbles don’t trigger it. 0 turns it off.</div>
+      </div>
     </section>
 
     <section class="card controls">
@@ -500,6 +513,12 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
       <div class="note">Records the odds at 5, 3, 2 and 1 minutes left in every window the app is open, whether or not you were alerted, then how the window ended.</div>
     </section>
 
+    <section class="card" id="stratCard">
+      <div class="row"><h3>Strategy tester</h3><span class="hint" id="stratN"></span></div>
+      <div class="hint">What if you had bought the leading side every time its odds were at least this high? Uses the odds recorded in every window, plus the taker fee and 1¢ of spread. Tap a box for details.</div>
+      <table class="heat" id="heat"></table>
+      <div class="note" id="stratTxt"></div>
+    </section>
     <section class="card">
       <h3>Model accuracy</h3>
       <div class="hint" id="accNote">Testing on the last day of windows…</div>
@@ -836,7 +855,32 @@ function snap(){
   if (changed) { wlog = wlog.slice(-1000); store.set('wlog', wlog); renderWins(); }
 }
 
+let stratSel = null;
+function renderStrat(){
+  const done = wlog.filter(x => x.res), T = [300, 180, 120, 60], TH = [55, 60, 65, 70, 75, 80, 85, 90, 95];
+  $('#stratN').textContent = done.length ? `${done.length} windows` : '';
+  if (done.length < 5) { $('#heat').innerHTML = ''; $('#stratTxt').textContent = 'Needs at least 5 finished windows. Keep the watcher open for a while.'; return; }
+  const cell = (k, th) => {
+    let n = 0, won = 0, cost = 0, ret = 0;
+    for (const x of done) { const q = x.s[k]; if (!q) continue; const side = q.u >= q.d ? 'Up' : 'Down', pr = Math.max(q.u, q.d);
+      if (pr * 100 < th || pr >= 0.995) continue; const c = Math.min(0.999, pr + 0.01); n++; cost += c + feeOf(c); if (x.res === side) { won++; ret += 1; } }
+    return {n, won, roi: n ? (ret - cost) / cost * 100 : null, avg: n ? cost / n : 0};
+  };
+  let h = '<tr><th></th>' + T.map(k => `<th>${k / 60}m left</th>`).join('') + '</tr>';
+  for (const th of TH) {
+    h += `<tr><th>${th}%+</th>` + T.map(k => { const c = cell(k, th), sel = stratSel && stratSel[0] === k && stratSel[1] === th;
+      if (!c.n) return `<td data-k="${k}" data-th="${th}" class="${sel ? 'sel' : ''}">–</td>`;
+      const a = Math.min(.55, Math.abs(c.roi) / 30 + .08), col = c.roi >= 0 ? `rgba(0,166,124,${a})` : `rgba(238,63,103,${a})`;
+      return `<td data-k="${k}" data-th="${th}" class="${sel ? 'sel' : ''}" style="background:${col}">${Math.abs(c.roi) < 0.5 ? '' : c.roi > 0 ? '+' : '−'}${Math.abs(c.roi).toFixed(0)}%<small>${c.n}</small></td>`; }).join('') + '</tr>';
+  }
+  $('#heat').innerHTML = h;
+  $('#heat').querySelectorAll('td').forEach(td => td.onclick = () => { stratSel = [+td.dataset.k, +td.dataset.th]; renderStrat(); });
+  if (stratSel) { const [k, th] = stratSel, c = cell(k, th);
+    $('#stratTxt').textContent = c.n ? `Buying the leader at ${th}% or more with ${k / 60} min left: ${c.n} trades, won ${c.won} (${(c.won / c.n * 100).toFixed(0)}%). Average cost ${(c.avg * 100).toFixed(1)}¢ including fee, so you need to win ${(c.avg * 100).toFixed(0)}% to break even. Result: ${c.roi >= 0 ? '+' : '−'}$${Math.abs(c.roi).toFixed(2)} per $100.${c.n < 30 ? ' Small sample: treat with care.' : ''}` : 'No windows matched that setting yet.'; }
+  else $('#stratTxt').textContent = 'Green made money, red lost money (return per $100). The small number is how many windows matched.';
+}
 function renderWins(){
+  try { renderStrat(); } catch {}
   const done = wlog.filter(x => x.res), ul = $('#wstats'), pend = wlog.length - done.length;
   ul.textContent = '';
   $('#wCount').textContent = wlog.length
@@ -1423,6 +1467,18 @@ function drawRisk(){
 }
 
 const PTB_LABEL = {official: 'official', chainlink: 'from Chainlink', 'coinbase-live': 'estimated', 'coinbase-candle': 'estimated'};
+// alert when Bitcoin crosses the price to beat late in the window
+let crossSide = null, crossW = 0, crossAt = 0, crossMin = store.get('cross', 0);
+function crossCheck(d, left){
+  if (crossW !== cur) { crossW = cur; crossSide = null; }
+  const side = d >= 3 ? 'Up' : d <= -3 ? 'Down' : null; if (!side) return;
+  const mins = crossMin;
+  if (crossSide && side !== crossSide && mins > 0 && left > 0 && left <= mins * 60 && Date.now() - crossAt > 20000) {
+    crossAt = Date.now();
+    announce(`Bitcoin crossed ${side === 'Up' ? 'above' : 'below'} the price to beat: ${side} leads by $${Math.abs(d).toFixed(0)} with ${mmss(Math.round(left))} left`, 'fast', side === 'Down');
+  }
+  crossSide = side;
+}
 function drawChart(){
   drawCandles();
   computePtb();
@@ -1442,6 +1498,7 @@ function drawChart(){
       if (sa && sa.cov > 1) { const done = Math.min(twapL, t - (T - twapL)); ref = (sa.v * done + P * (twapL - done)) / twapL; inAvg = true; }
     }
     const d = ref - ptb.v; e.style.color = d >= 0 ? 'var(--up)' : 'var(--down)';
+    crossCheck(d, T - t);
     e.textContent = `${d >= 0 ? 'Up' : 'Down'} by $${Math.abs(d).toFixed(2)}${inAvg ? ' (settlement avg.)' : ''}`;
   }
   const acc = lastErr ? ` Last window’s estimate was off by $${Math.abs(lastErr.d).toFixed(2)}.` : '';
@@ -1917,6 +1974,8 @@ $('#rev').value = rev; $('#revVal').textContent = revTxt();
 $('#rev').oninput = e => { rev = +e.target.value; store.set('rev', rev); $('#revVal').textContent = revTxt(); };
 $('#fast').value = fast; $('#fastVal').textContent = fastTxt();
 $('#fast').oninput = e => { fast = +e.target.value; store.set('fast', fast); $('#fastVal').textContent = fastTxt(); };
+{ const t = v => v ? `Last ${v} min` : 'Off', el = $('#cross'); el.value = store.get('cross', 0); $('#crossVal').textContent = t(+el.value);
+  el.oninput = e => { crossMin = +e.target.value; store.set('cross', crossMin); $('#crossVal').textContent = t(+e.target.value); }; }
 twoTap($('#clear'), 'Clear history', () => { recs = []; store.set('recs', recs); renderLog(); });
 function tab(n){
   document.querySelectorAll('.panel').forEach(el => { el.hidden = el.id !== 'p-' + n; });
@@ -2233,6 +2292,9 @@ const money = v => (v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString(undef
 const signed = v => (v >= 0 ? '+' : '−') + '$' + Math.abs(v).toFixed(2);
 const cents = v => +(v * 100).toFixed(1) + '¢';
 const stakeOf = () => Math.max(1, +$('#ptStake').value || 10);
+const chipSync = () => document.querySelectorAll('#stakeChips button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.v === +$('#ptStake').value)));
+document.querySelectorAll('#stakeChips button').forEach(b => b.onclick = () => { const i = $('#ptStake'); i.value = b.dataset.v; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); chipSync(); });
+$('#ptStake').addEventListener('input', chipSync); setTimeout(chipSync, 0);
 
 // value of an open position if sold now at the best bid, after the taker fee
 const markOf = t => { if (t.w !== cur || !last || last.delayed) return null; const bid = t.side === 'Up' ? last.bUp : last.bDn; return bid > 0 ? t.sh * (bid - feeOf(bid)) : 0; };
