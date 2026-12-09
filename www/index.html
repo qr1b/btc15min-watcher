@@ -246,6 +246,15 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
 .ptpos{display:grid;gap:6px}
 .ptpos div{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:var(--inner);font-size:13px}
 .ptpos b.up,.pt-up{color:var(--up)}.ptpos b.dn,.pt-dn{color:var(--down)}
+#ptCurve{margin-top:12px}#ptCurve svg{display:block;width:100%;height:80px}
+#ptCurve .cap{display:flex;justify-content:space-between;font-size:12px;color:var(--mute);margin-top:2px}
+.seg{display:inline-grid;grid-auto-flow:column;gap:2px;padding:3px;border-radius:12px;background:var(--inner)}
+.seg button{border:0;background:transparent;color:var(--mute);font:inherit;font-size:14px;padding:7px 12px;border-radius:9px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:700}
+#bkBox{width:100%;min-height:90px;margin-top:10px;font:12px/1.4 ui-monospace,monospace;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:8px}
+.panel.swipe-l{animation:swl .18s ease-out}.panel.swipe-r{animation:swr .18s ease-out}
+@keyframes swl{from{transform:translateX(24px);opacity:.4}}@keyframes swr{from{transform:translateX(-24px);opacity:.4}}
+@media (prefers-reduced-motion:reduce){.panel.swipe-l,.panel.swipe-r{animation:none}}
 .pttab{width:100%;border-collapse:collapse;font-size:13px}
 .pttab th{font-weight:500;color:var(--mute);text-align:left;padding:4px 4px;border-bottom:1px solid var(--line)}
 .pttab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -448,6 +457,15 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
       </div>
       <div class="hint" id="perm">Tap “Turn on alerts” once so your phone or browser allows sound and notifications. Keep the watcher open: “Keep screen on” stops the phone sleeping while you watch.</div>
     </section>
+    <section class="card" id="appCard">
+      <h3>Look and data</h3>
+      <div class="row" style="margin-top:10px"><span>Theme</span>
+        <div class="seg" id="themeSeg"><button data-th="system">Auto</button><button data-th="light">Light</button><button data-th="dark">Dark</button></div></div>
+      <div class="row" style="margin-top:14px"><span>Backup</span>
+        <span><button class="ghost" id="bkCopy">Copy backup</button> <button class="ghost" id="bkRestore">Restore</button></span></div>
+      <textarea id="bkBox" hidden spellcheck="false" aria-label="Backup data"></textarea>
+      <div class="hint" id="bkMsg">Copies your settings, alert history and paper trades as text. Paste it into a note to keep it, or into Restore on another phone. Your API key is not included.</div>
+    </section>
   </div>
 
   <div class="panel" id="p-history" hidden>
@@ -459,6 +477,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
         <div><b id="ptsWin">--</b><span id="ptsWinL">Won</span></div>
       </div>
       <div class="note" id="ptsNote">Practice with pretend money at real prices. Trades fill at the best ask plus Polymarket’s taker fee and settle on the real result.</div>
+      <div id="ptCurve"></div>
       <div class="cmp" id="ptCmp"></div>
       <div class="row" style="margin-top:12px;justify-content:flex-start;gap:8px"><span class="hint">Starting balance $</span><input type="number" id="ptStart" min="10" step="10" style="width:90px;font:inherit;font-size:16px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px" aria-label="Starting paper balance"></div>
       <div class="ptscroll"><table class="pttab"><thead><tr><th>Window</th><th>Trade</th><th class="n">Result</th></tr></thead><tbody id="ptRows"></tbody></table></div>
@@ -1667,8 +1686,9 @@ function chartInput(){
   renderInd(); lwInit();
   $('#toLive').onclick = () => { if (lw) lw.timeScale().scrollToRealTime(); };
   document.querySelectorAll('.tfbar button').forEach(b => { b.onclick = () => setTf(b.dataset.tf); });
-  try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!lw) return; lw.applyOptions(lwOpts()); const T = chartTheme();
-    lwS.c.applyOptions({upColor: T.up, downColor: T.dn, borderUpColor: T.up, borderDownColor: T.dn, wickUpColor: T.up, wickDownColor: T.dn}); renderInd(); lwBuild(); }); } catch {}
+  window.reTheme = () => { if (!lw) return; lw.applyOptions(lwOpts()); const T = chartTheme();
+    lwS.c.applyOptions({upColor: T.up, downColor: T.dn, borderUpColor: T.up, borderDownColor: T.dn, wickUpColor: T.up, wickDownColor: T.dn}); renderInd(); lwBuild(); };
+  try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => window.reTheme()); } catch {}
 }
 // the chart as an image, for the AI analyst
 window.chartCanvas = () => { try { return lw ? lw.takeScreenshot() : null; } catch { return null; } };
@@ -1905,6 +1925,63 @@ function tab(n){
   if (n === 'live') requestAnimationFrame(drawCandles);
 }
 document.querySelectorAll('.tabs button').forEach(b => { b.onclick = () => tab(b.dataset.t); });
+const TABS = ['live', 'settings', 'history', 'guide'];
+(() => { // swipe left/right between tabs
+  let x0 = null, y0 = 0, t0 = 0;
+  const skip = el => el.closest('#lw, input, select, textarea, .ptscroll, .tfbar, #indbar, .seg, button');
+  document.addEventListener('touchstart', e => { const t = e.touches[0]; x0 = e.touches.length === 1 && !skip(e.target) ? t.clientX : null; y0 = t.clientY; t0 = Date.now(); }, {passive: true});
+  document.addEventListener('touchend', e => {
+    if (x0 == null) return; const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
+    if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - t0 > 700) return;
+    const i = TABS.indexOf(store.get('tab', 'live')), k = i + (dx < 0 ? 1 : -1);
+    if (k < 0 || k >= TABS.length) return;
+    tab(TABS[k]); const el = $('#p-' + TABS[k]); el.classList.remove('swipe-l', 'swipe-r'); void el.offsetWidth; el.classList.add(dx < 0 ? 'swipe-l' : 'swipe-r');
+    window.scrollTo({top: 0});
+  }, {passive: true});
+})();
+(() => { // Android back button: go to Live first, then send the app to the background (keeps watching)
+  const A = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App;
+  if (!A || !A.addListener) return;
+  try { A.addListener('backButton', () => {
+    if ($('#alert').classList.contains('show')) { $('#alert').classList.remove('show'); return; }
+    if (store.get('tab', 'live') !== 'live') { tab('live'); window.scrollTo({top: 0}); return; }
+    A.minimizeApp();
+  }); } catch {}
+})();
+function applyTheme(th){
+  for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch { continue; }
+    for (const r of rules) if (r.media && /prefers-color-scheme/.test(r.media.mediaText + (r.dataset || ''))) {
+      r._orig = r._orig || r.media.mediaText;
+      r.media.mediaText = th === 'dark' ? 'all' : th === 'light' ? 'not all' : r._orig;
+    } }
+  document.querySelectorAll('#themeSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.th === th)));
+  const dark = th === 'dark' || (th === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name=theme-color]').content = dark ? '#070a18' : '#eef0fa';
+  try { window.reTheme && window.reTheme(); } catch {}
+}
+document.querySelectorAll('#themeSeg button').forEach(b => { b.onclick = () => { store.set('theme', b.dataset.th); applyTheme(b.dataset.th); }; });
+applyTheme(store.get('theme', 'system'));
+$('#bkCopy').onclick = async () => {
+  const data = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!/key/i.test(k)) data[k] = localStorage.getItem(k); }
+  const txt = 'BTC15M-BACKUP ' + JSON.stringify({v: 1, at: Date.now(), data});
+  const box = $('#bkBox'); box.value = txt; box.hidden = false;
+  try { await navigator.clipboard.writeText(txt); $('#bkMsg').textContent = `Backup copied (${Math.round(txt.length / 1024)} KB). Paste it into a note or message to keep it.`; }
+  catch { box.select(); $('#bkMsg').textContent = 'Select all the text above and copy it.'; }
+};
+$('#bkRestore').onclick = () => {
+  const box = $('#bkBox');
+  if (box.hidden || !box.value.startsWith('BTC15M-BACKUP') || box.dataset.mode !== 'restore') {
+    box.hidden = false; box.value = ''; box.dataset.mode = 'restore'; box.placeholder = 'Paste a backup here, then tap Restore again'; box.focus();
+    $('#bkMsg').textContent = 'Paste your backup text in the box, then tap Restore again. This replaces what is on this device.'; return;
+  }
+  try {
+    const d = JSON.parse(box.value.replace(/^BTC15M-BACKUP\s*/, ''));
+    if (!d || !d.data) throw 0;
+    for (const [k, v] of Object.entries(d.data)) localStorage.setItem(k, v);
+    $('#bkMsg').textContent = 'Restored. Reloading…'; setTimeout(() => location.reload(), 600);
+  } catch { $('#bkMsg').textContent = 'That doesn’t look like a backup from this app.'; }
+};
+$('#bkBox').addEventListener('input', () => { const b = $('#bkBox'); if (b.value.startsWith('BTC15M-BACKUP')) b.dataset.mode = 'restore'; });
 tab(['live', 'settings', 'history', 'guide'].includes(store.get('tab', 'live')) ? store.get('tab', 'live') : 'live');
 renderLog();
 setInterval(resolve, 10000); resolve();
@@ -2199,8 +2276,22 @@ function compare(){
   return out;
 }
 
+function ptCurve(){
+  const el = $('#ptCurve'), done = window.paperTrades.filter(t => t.res || t.closed).sort((a, b) => (a.closeAt || a.w + W) - (b.closeAt || b.w + W));
+  if (done.length < 2) { el.innerHTML = ''; return; }
+  const pts = [pt.start]; let b = pt.start; for (const t of done) { b += t.out - t.stake; pts.push(b); }
+  const lo = Math.min(...pts), hi = Math.max(...pts), span = hi - lo || 1, n = pts.length - 1;
+  const X = i => (i / n * 300).toFixed(1), Y = v => (6 + (hi - v) / span * 68).toFixed(1);
+  const col = b >= pt.start ? 'var(--up)' : 'var(--down)', line = pts.map((v, i) => `${X(i)},${Y(v)}`).join(' ');
+  el.innerHTML = `<svg viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Paper balance over your last ${n} trades">
+    <line x1="0" x2="300" y1="${Y(pt.start)}" y2="${Y(pt.start)}" stroke="var(--mute)" stroke-dasharray="3 4" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>
+    <polygon points="0,80 ${line} 300,80" fill="${col}" opacity=".10"/>
+    <polyline points="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
+    <div class="cap"><span>Last ${n} trades</span><span>${money(lo)} – ${money(hi)}</span></div>`;
+}
 function ptRender(){
   const T = window.paperTrades, bal = balance(), stake = stakeOf();
+  ptCurve();
   // trade buttons
   const ok = last && !last.delayed && cur + W - nowS() > 3;
   for (const [id, side, a] of [['Up', 'Up', last && last.aUp], ['Dn', 'Down', last && last.aDn]]) {

@@ -5,6 +5,7 @@
   "description": "Watches the Polymarket Bitcoin 15-minute market and alerts when odds hit a set percent",
   "dependencies": {
     "@capacitor/android": "9.1.1",
+    "@capacitor/app": "9.0.2",
     "@capacitor/cli": "9.1.1",
     "@capacitor/core": "9.1.1",
     "@capacitor/local-notifications": "9.0.0",
