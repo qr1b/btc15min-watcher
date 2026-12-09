@@ -270,6 +270,36 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
 #oddsSpark .cap{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
 .qrow>span:first-child{flex-basis:100%;font-weight:500}#bgWrap[hidden]{display:none!important}
 .qrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.qrow select{font:inherit;font-size:15px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px}
+/* ---- decluttered layout ---- */
+#tradeCard .trade{gap:10px}
+.stakerow{display:flex;gap:6px;align-items:stretch}
+.stakerow .stake{flex:0 0 auto}.stakerow .stake input{width:52px}
+.stakerow .chips{flex:1;flex-wrap:nowrap}
+.tbtns2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ptline a{color:var(--mute);font-weight:600;text-decoration:none;white-space:nowrap}.ptline a:hover{color:var(--ink)}
+.chartctl{display:flex;gap:8px;align-items:center;margin-top:14px;flex-wrap:wrap}.chartctl .tfbar{margin-top:0}
+#indTog{border:1px solid var(--edge);background:transparent;color:var(--mute);font:inherit;font-size:13px;font-weight:600;padding:6px 11px;border-radius:10px;cursor:pointer}
+#indTog[aria-expanded=true]{color:var(--ink);border-color:var(--ink)}
+.indbar.shut{display:none}
+.card.fold>h3{display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;user-select:none}
+.card.fold>h3 .sum{margin-left:auto;font-size:12px;font-weight:500;color:var(--mute)}
+.card.fold>h3::after{content:"";width:7px;height:7px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg);margin:-3px 2px 0 4px;transition:transform .15s}
+.card.fold.open>h3::after{transform:rotate(-135deg);margin-top:3px}
+.card.fold.open>h3{margin-bottom:12px}
+.card.fold:not(.open)>:not(h3){display:none!important}
+#p-settings .set .hint,#p-settings .controls>.hint{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+#p-settings .set .hint.full,#p-settings .controls>.hint.full{display:block}
+#newsList:not(.all)>li:nth-child(n+4){display:none}
+.morebtn{margin-top:8px;border:0;background:none;color:var(--accent);font:inherit;font-size:13px;font-weight:600;cursor:pointer;padding:4px 0}
+.subnav{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:3px;border-radius:12px;background:var(--inner)}
+.subnav button{border:0;background:transparent;color:var(--mute);font:inherit;font-size:14px;font-weight:500;padding:8px 4px;border-radius:9px;cursor:pointer}
+.subnav button[aria-pressed=true]{background:var(--glass-solid);color:var(--ink);font-weight:700;box-shadow:0 1px 4px var(--shadow)}
+#log:not(.all)>li:nth-child(n+11){display:none}
+li.nodata{display:none!important}
+#p-history section.card>.note:last-child:not(#stratTxt),#stratCard>.hint{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+#p-history section.card>.note.full:last-child,#stratCard>.hint.full{display:block}
+.side .pay{min-height:0}#aiCall.empty{display:none}
+.tfbar button{padding:6px 9px}#enable{flex-basis:100%}
 .pttab{width:100%;border-collapse:collapse;font-size:13px}
 .pttab th{font-weight:500;color:var(--mute);text-align:left;padding:4px 4px;border-bottom:1px solid var(--line)}
 .pttab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -313,20 +343,25 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
       <div class="barlabels"><span>Up</span><span id="trig"></span><span>Down</span></div>
       <div id="oddsSpark" aria-label="Up odds during this window"></div>
       <div class="delay" id="delayNote" hidden></div>
-      <div class="trade">
-        <div class="tbtns">
-          <label class="stake" title="Paper stake per trade">$<input type="number" id="ptStake" min="1" step="1" inputmode="decimal" aria-label="Paper stake in dollars"></label>
-          <button class="pbuy up" id="ptUp">Paper buy Up<small id="ptUpS">--</small></button>
-          <button class="pbuy dn" id="ptDn">Paper buy Down<small id="ptDnS">--</small></button>
-          <div class="chips" id="stakeChips"><button data-v="5">$5</button><button data-v="10">$10</button><button data-v="25">$25</button><button data-v="50">$50</button><button data-v="100">$100</button></div>
-        </div>
-        <a id="mkt" class="tradebtn" target="_blank" rel="noopener">Trade this window on Polymarket ↗</a>
-        <div class="ptline"><span id="ptBal">Paper balance --</span><span id="ptToday"></span></div>
-        <div class="ptpos" id="ptPos"></div>
-      </div>
       <div class="cond">
         <span class="chip vol" id="volChip" title="Bitcoin’s last 10 minutes compared with its usual movement over the past 5 hours"><span class="gbar"><i></i><i></i><i></i></span><span id="volTxt">Volatility …</span></span>
         <span class="chip" id="newsChip">News …</span>
+      </div>
+    </section>
+
+    <section class="card" id="tradeCard">
+      <div class="row"><h3>Paper trade</h3><span class="hint" id="ptBal">Paper balance --</span></div>
+      <div class="trade" style="margin-top:12px">
+        <div class="stakerow">
+          <label class="stake" title="Paper stake per trade">$<input type="number" id="ptStake" min="1" step="1" inputmode="decimal" aria-label="Paper stake in dollars"></label>
+          <div class="chips" id="stakeChips"><button data-v="5">5</button><button data-v="10">10</button><button data-v="25">25</button><button data-v="50">50</button><button data-v="100">100</button></div>
+        </div>
+        <div class="tbtns2">
+          <button class="pbuy up" id="ptUp">Buy Up<small id="ptUpS">--</small></button>
+          <button class="pbuy dn" id="ptDn">Buy Down<small id="ptDnS">--</small></button>
+        </div>
+        <div class="ptpos" id="ptPos"></div>
+        <div class="ptline"><span id="ptToday"></span><a id="mkt" target="_blank" rel="noopener">Trade for real on Polymarket ↗</a></div>
       </div>
     </section>
 
@@ -334,10 +369,13 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
       <div class="btc-h"><div><span class="status" id="btcSrc">Bitcoin · connecting…</span><b id="btcP">--</b></div><div id="btcD" class="status">Loading…</div></div>
       <div class="ptb"><span>Price to beat</span><b id="ptbV">--</b><span id="ptbS"></span></div>
       <div class="streak" id="streak" aria-label="Recent window results"></div>
-      <div class="tfbar" role="group" aria-label="Timeframe">
+      <div class="chartctl">
+        <div class="tfbar" role="group" aria-label="Timeframe">
         <button data-tf="1m">1m</button><button data-tf="5m">5m</button><button data-tf="15m">15m</button><button data-tf="1h">1h</button><button data-tf="4h">4h</button><button data-tf="1D">1D</button>
       </div>
-      <div class="indbar" id="indbar" role="group" aria-label="Indicators"></div>
+        <button id="indTog" aria-expanded="false" aria-controls="indbar">Indicators</button>
+      </div>
+      <div class="indbar shut" id="indbar" role="group" aria-label="Indicators"></div>
       <div class="chartbox" id="cbox">
         <div id="lw" role="img" aria-label="Bitcoin candlestick chart"></div><div class="shade" id="winShade"></div><div class="shade" id="setShade"></div>
         <div id="legend"></div>
@@ -363,12 +401,15 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
       <div class="ai-row">
         <button class="main" id="aiGo">Analyze now</button>
         <button class="ghost" id="aiCopy" title="No API key needed">Copy for Claude</button>
-        <button class="ghost" id="aiCopyImg">Copy chart image</button>
-        <select id="aiAuto" aria-label="Auto-analyze"><option value="0">Auto: off</option><option value="60">Every minute</option><option value="120">Every 2 min</option><option value="300">Every 5 min</option></select>
+
       </div>
       <div class="note" id="aiStat"></div>
       <textarea id="aiCopyBox" hidden readonly aria-label="Prompt to paste into Claude"></textarea>
-      <details class="src" style="margin-top:10px"><summary>Setup and track record</summary>
+      <details class="src" style="margin-top:10px"><summary>More options and track record</summary>
+        <div class="ai-row">
+          <select id="aiAuto" aria-label="Auto-analyze"><option value="0">Auto: off</option><option value="60">Every minute</option><option value="120">Every 2 min</option><option value="300">Every 5 min</option></select>
+          <button class="ghost" id="aiCopyImg">Copy chart image</button>
+        </div>
         <div class="ai-row">
           <input type="password" id="aiKey" placeholder="Anthropic API key (optional)" autocomplete="off" aria-label="Anthropic API key">
           <select id="aiModel" aria-label="Model"><option value="claude-opus-5-5">Claude Opus 5.5</option><option value="claude-sonnet-5-5">Claude Sonnet 5.5</option><option value="claude-haiku-5-5">Claude Haiku 5.5</option></select>
@@ -464,6 +505,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
       <div class="set">
         <div class="row"><h3>Coming up</h3></div>
         <ul id="newsList"></ul>
+        <button class="morebtn" id="newsMore">Show all</button>
         <div class="hint">US Labor Department and Federal Reserve schedules, Eastern time shown in your local time. Weekly jobless claims are usually Thursdays; holiday weeks can shift.</div>
       </div>
     </section>
@@ -507,6 +549,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
   </div>
 
   <div class="panel" id="p-history" hidden>
+    <div class="subnav" id="histNav" role="group" aria-label="History sections"><button data-g="paper">Paper</button><button data-g="alerts">Alerts</button><button data-g="analysis">Analysis</button></div>
     <section class="card" id="ptCard">
       <div class="row"><h3>Paper trading</h3><button class="ghost" id="ptReset">Reset</button></div>
       <div class="stats">
@@ -555,6 +598,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
     <section class="card">
       <h3>Alert history</h3>
       <ul id="log"></ul>
+      <button class="morebtn" id="logMore" hidden></button>
       <div class="empty" id="empty">No alerts yet.</div>
     </section>
   </div>
@@ -865,12 +909,14 @@ function renderStats(){
     const g = done.filter(r => r.left >= lo && r.left < hi), w = g.filter(r => r.res === 'win').length;
     const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
     a.textContent = name; b.textContent = g.length ? `${Math.round(w / g.length * 100)}% won (${w}/${g.length})` : 'no data yet';
+    if (!g.length) li.className = 'nodata';
     li.append(a, b); ul.append(li);
   });
   [['Calm volatility', r => r.vl === 'calm'], ['Normal volatility', r => r.vl === 'normal'], ['Wild volatility', r => r.vl === 'wild'], ['Around news', r => r.nw]].forEach(([name, f]) => {
     const g = done.filter(f), w = g.filter(r => r.res === 'win').length;
     const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
     a.textContent = name; b.textContent = g.length ? `${Math.round(w / g.length * 100)}% won (${w}/${g.length})` : 'no data yet';
+    if (!g.length) li.className = 'nodata';
     li.append(a, b); ul.append(li);
   });
 }
@@ -933,7 +979,7 @@ function renderWins(){
       const w = g.filter(r => r.won).length, ms = g.filter(r => r.m != null).map(r => r.m);
       b.textContent = `${w}/${g.length} won (${Math.round(w / g.length * 100)}%)`;
       c.textContent = `Market said ${Math.round(avg(g.map(r => r.lp)) * 100)}%` + (ms.length ? ` · model said ${Math.round(avg(ms) * 100)}%` : '');
-    } else { b.textContent = 'no data yet'; c.style.display = 'none'; }
+    } else { b.textContent = 'no data yet'; c.style.display = 'none'; li.className = 'nodata'; }
     li.append(a, b, c); ul.append(li);
   });
 }
@@ -1959,7 +2005,9 @@ function setSide(id, p, a, d, bid){
   el.querySelector('.pct').textContent = ok ? (p * 100).toFixed(1) + '%' : '--';
   el.querySelector('.mult').textContent = ok ? (1 / c).toFixed(2) + '×' : '--';
   const fee = useFees && ok ? ` incl. ${+(feeOf(px) * 100).toFixed(2)}¢ fee` : '';
-  el.querySelector('.pay').textContent = !ok ? ' ' : delayed ? 'Delayed price. Order book unreachable.' : a ? `Buy ${cents(a)}${bid ? ' · Sell ' + cents(bid) : ''} · $100 returns $${(100 / c).toFixed(0)}${fee}` : `$100 returns $${(100 / c).toFixed(0)} (mid price)`;
+  const pay = el.querySelector('.pay');
+  pay.textContent = !ok ? ' ' : delayed ? 'Delayed price' : `$100 → $${(100 / c).toFixed(0)}${a ? '' : ' (mid)'}`;
+  pay.title = !ok ? '' : a ? `Buy ${cents(a)}${bid ? ' · Sell ' + cents(bid) : ''} · $100 returns $${(100 / c).toFixed(0)}${fee}` : '';
   const dp = el.querySelector('.depth'), has = ok && d != null && !delayed;
   dp.textContent = has ? `$${Math.round(d).toLocaleString()} within 1¢` : ' ';
   dp.style.color = has && d < Math.max(100, minDepth) ? 'var(--warn)' : '';
@@ -2137,6 +2185,45 @@ $('#bkRestore').onclick = () => {
   } catch { $('#bkMsg').textContent = 'That doesn’t look like a backup from this app.'; }
 };
 $('#bkBox').addEventListener('input', () => { const b = $('#bkBox'); if (b.value.startsWith('BTC15M-BACKUP')) b.dataset.mode = 'restore'; });
+(() => { // ---- layout: folds, hints, history sections, indicator toggle ----
+  const P = $('#p-settings'), cards = [...P.querySelectorAll(':scope > section.card')];
+  const sound = cards.find(c => c.querySelector('#sound')); if (sound && cards[0]) cards[0].after(sound);
+  const folds = store.get('folds', {});
+  [...P.querySelectorAll(':scope > section.card')].slice(2).forEach(c => {
+    const h = c.querySelector(':scope > h3'); if (!h) return;
+    const key = h.textContent.trim(); c.classList.add('fold'); if (folds[key]) c.classList.add('open');
+    h.setAttribute('role', 'button'); h.tabIndex = 0; h.setAttribute('aria-expanded', String(!!folds[key]));
+    const sum = document.createElement('span'); sum.className = 'sum'; h.appendChild(sum);
+    const upd = () => {
+      const on = [...c.querySelectorAll('input[type=checkbox]')].filter(x => x.checked && !x.closest('label[hidden]')).length
+        + [...c.querySelectorAll('input[type=range]')].filter(x => +x.value > 0).length;
+      const th = c.querySelector('#themeSeg [aria-pressed=true]');
+      sum.textContent = th ? 'Theme: ' + th.textContent : c.querySelector('input') ? (on ? `${on} on` : 'All off') : '';
+    };
+    upd(); setTimeout(upd, 0); setTimeout(upd, 1500); c.addEventListener('input', upd); c.addEventListener('change', upd); c.addEventListener('click', () => setTimeout(upd, 0));
+    const tog = () => { const o = c.classList.toggle('open'); h.setAttribute('aria-expanded', String(o)); const f = store.get('folds', {}); f[key] = o; store.set('folds', f); };
+    h.onclick = tog; h.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tog(); } };
+  });
+  document.querySelectorAll('#p-history section.card > .note:last-child:not(#stratTxt), #stratCard > .hint').forEach(el => { el.title = 'Tap to read more'; el.onclick = () => el.classList.toggle('full'); });
+  P.querySelectorAll('.set .hint, .controls > .hint').forEach(el => { el.title = 'Tap to read more'; el.onclick = () => el.classList.toggle('full'); });
+  const nm = $('#newsMore'); if (nm) nm.onclick = () => { const o = $('#newsList').classList.toggle('all'); nm.textContent = o ? 'Show fewer' : 'Show all'; };
+  // history sections
+  const H = $('#p-history'), grp = c => c.id === 'ptCard' ? 'paper' : c.querySelector('#clear, #log') ? 'alerts' : 'analysis';
+  const hs = [...H.querySelectorAll(':scope > section.card')];
+  const showG = g => { hs.forEach(c => { c.hidden = grp(c) !== g; }); H.querySelectorAll('#histNav button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.g === g))); store.set('histG', g); };
+  H.querySelectorAll('#histNav button').forEach(b => b.onclick = () => showG(b.dataset.g));
+  showG(['paper', 'alerts', 'analysis'].includes(store.get('histG', 'paper')) ? store.get('histG', 'paper') : 'paper');
+  const lm = $('#logMore'), logUpd = () => { const n = $('#log').children.length; lm.hidden = n <= 10; lm.textContent = $('#log').classList.contains('all') ? 'Show fewer' : `Show all ${n}`; };
+  lm.onclick = () => { $('#log').classList.toggle('all'); logUpd(); };
+  new MutationObserver(logUpd).observe($('#log'), {childList: true}); logUpd();
+  // AI: hide the empty call row until there is a call
+  const aiS = $('#aiSide'), aiU = () => $('#aiCall').classList.toggle('empty', /^[-–\s]*$/.test(aiS.textContent));
+  new MutationObserver(aiU).observe(aiS, {childList: true, characterData: true, subtree: true}); aiU();
+  // indicators
+  const it = $('#indTog'), ib = $('#indbar'), itUpd = () => { const n = ib.querySelectorAll('[aria-pressed=true]').length; it.textContent = n ? `Indicators · ${n}` : 'Indicators'; };
+  it.onclick = () => { const o = ib.classList.toggle('shut'); it.setAttribute('aria-expanded', String(!o)); };
+  new MutationObserver(itUpd).observe(ib, {subtree: true, attributes: true, childList: true}); itUpd();
+})();
 tab(['live', 'settings', 'history', 'guide'].includes(store.get('tab', 'live')) ? store.get('tab', 'live') : 'live');
 renderLog();
 setInterval(resolve, 10000); resolve();
@@ -2475,7 +2562,7 @@ function ptRender(){
   $('#ptsWin').textContent = held.length ? Math.round(won / held.length * 100) + '%' : '--';
   $('#ptsWinL').textContent = held.length ? `Won ${won} of ${held.length} held to the close` : 'Won';
   const staked = done.reduce((a, t) => a + t.stake, 0);
-  $('#ptsNote').textContent = done.length ? `${done.length} finished trade${done.length > 1 ? 's' : ''}, ${money(staked)} staked, return ${(net / staked * 100).toFixed(1)}% after fees. Trades fill at the best ask plus Polymarket’s taker fee and settle on the real result.`
+  $('#ptsNote').textContent = done.length ? `${done.length} trade${done.length > 1 ? 's' : ''} · ${money(staked)} staked · ${(net / staked * 100).toFixed(1)}% return after fees`
     : 'Practice with pretend money at real prices. Trades fill at the best ask plus Polymarket’s taker fee and settle on the real result.';
   $('#ptCmp').innerHTML = compare().map(([n, k, v, txt]) => `<div><span>${n} · ${k}</span><b style="color:${v == null ? 'inherit' : v >= 0 ? 'var(--up)' : 'var(--down)'}">${txt || `${signed(v / k)} per $100`}</b></div>`).join('');
   $('#ptRows').innerHTML = T.slice(-100).reverse().map(t => { const pl = pnlOf(t);
