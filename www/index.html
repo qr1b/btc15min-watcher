@@ -1007,7 +1007,7 @@ async function winnerOf(w){
         const won = fromPrices((ev.markets || [])[0]); if (won) return won;
         let md = ev.eventMetadata; if (typeof md === 'string') { try { md = JSON.parse(md); } catch { md = null; } }
         const pt = md && +md.priceToBeat, f = md && +(md.finalPrice ?? md.final_price);
-        if (pt > 0 && f > 0) { official[w] = {ptb: pt, fin: f}; return f >= pt ? 'Up' : 'Down'; }
+        if (pt > 0 && f > 0) { official[w] = Object.assign(official[w] || {}, {ptb: pt, fin: f}); return f >= pt ? 'Up' : 'Down'; }
       } }
   } catch {}
   try {
@@ -1186,7 +1186,8 @@ async function fetchOfficial(){
       const ev = (await r.json())[0]; if (!ev) continue;
       let md = ev.eventMetadata; if (typeof md === 'string') { try { md = JSON.parse(md); } catch { md = null; } }
       const p = md && +md.priceToBeat, f = md && +(md.finalPrice ?? md.final_price);
-      if (p > 0 || f > 0) official[w] = {ptb: p > 0 ? p : (official[w] && official[w].ptb) || null, fin: f > 0 ? f : null};
+      const mk = ev.markets && ev.markets[0];
+      if (p > 0 || f > 0) official[w] = Object.assign(official[w] || {}, {ptb: p > 0 ? p : (official[w] && official[w].ptb) || null, fin: f > 0 ? f : null}, mk && mk.conditionId ? {cid: mk.conditionId} : {});
     } catch {}
   }
   // basis from history: official price to beat minus the Coinbase candle estimate for the same moment
@@ -1457,21 +1458,40 @@ function estimate(){
 }
 
 /* ---------- Proven traders ---------- */
+async function dataGet(url, ms = 12000){
+  try { const r = await net(url, ms); if (r.ok) return r; throw new Error('HTTP ' + r.status); }
+  catch (e) {
+    const H = window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform() && Capacitor.Plugins && Capacitor.Plugins.CapacitorHttp;
+    if (!H) throw e;
+    const r = await H.get({url, connectTimeout: ms, readTimeout: ms, responseType: 'json'});
+    if (r.status < 200 || r.status >= 300) throw new Error('HTTP ' + r.status);
+    const data = typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+    return {ok: true, json: async () => data};
+  }
+}
+const proTrades = async (cid, min) => {
+  try { return await (await dataGet(`https://data-api.polymarket.com/trades?market=${cid}&limit=10000&filterType=CASH&filterAmount=${min}`, 15000)).json(); }
+  catch { return await (await dataGet(`https://data-api.polymarket.com/trades?market=${cid}&limit=500&filterType=CASH&filterAmount=${min}`, 15000)).json(); }
+};
+let prosBusy = false, prosNote = '', prosNext = 0;
 let pros = store.get('pros', null), curCid = null, proFeed = [], proSeen = new Set(), proFlow = {Up: 0, Down: 0, who: new Set()}, proAlerted = false, proAlert = store.get('proAlert', false), proBusy = false;
 const shortW = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : 'unknown';
 
 async function fetchPros(){
   if (pros && Date.now() - pros.at < 50 * 60000 && pros.list && pros.list.length) return renderPros();
+  if (prosBusy || Date.now() < prosNext) return renderPros();
   const wins = Object.entries(official).filter(([, o]) => o.cid && o.ptb > 0 && o.fin > 0).sort((a, b) => b[0] - a[0]).slice(0, 32);
-  if (wins.length < 8) return renderPros();
-  const agg = new Map();
+  if (wins.length < 8) { prosNote = `Loading past windows (${wins.length}/8)…`; return renderPros(); }
+  prosBusy = true;
+  const agg = new Map(); let ok = 0, n = 0, lastErr = '';
+  try {
   for (const [, o] of wins) {
-    const upWon = o.fin >= o.ptb;
+    const upWon = o.fin >= o.ptb; n++;
+    prosNote = `Checking past windows ${n}/${wins.length}…`; renderPros();
     try {
-      const r = await net(`https://data-api.polymarket.com/trades?market=${o.cid}&limit=10000&filterType=CASH&filterAmount=20`, 15000);
-      if (!r.ok) continue;
+      const rows = await proTrades(o.cid, 20); ok++;
       const per = new Map();
-      for (const x of await r.json()) {
+      for (const x of rows) {
         if (!x.proxyWallet || !(x.size > 0) || !(x.price > 0)) continue;
         const isUp = /up/i.test(x.outcome || ''), won = isUp === upWon ? 1 : 0;
         const pnl = x.side === 'SELL' ? x.size * (x.price - won) : x.size * (won - x.price);
@@ -1482,21 +1502,25 @@ async function fetchPros(){
         const a = agg.get(w) || {w, name: e.name, pnl: 0, vol: 0, windows: 0, good: 0};
         a.pnl += e.pnl; a.vol += e.vol; a.windows++; if (e.pnl > 0) a.good++; if (!a.name) a.name = e.name; agg.set(w, a);
       }
-    } catch {}
+    } catch (e) { lastErr = String(e && e.message || e); }
     await sleep(300);
   }
+  } finally { prosBusy = false; }
+  if (!ok) { prosNote = `Couldn’t load Polymarket’s trade data${lastErr ? ' (' + lastErr.slice(0, 40) + ')' : ''}. Retrying in 5 min.`; prosNext = Date.now() + 5 * 60000; return renderPros(); }
+  prosNote = '';
   const list = [...agg.values()].filter(a => a.windows >= 5 && a.pnl > 50 && a.good / a.windows >= .6)
     .sort((a, b) => b.pnl - a.pnl).slice(0, 30)
     .map(a => ({w: a.w, name: a.name || shortW(a.w), pnl: Math.round(a.pnl), windows: a.windows, wr: +(a.good / a.windows).toFixed(2)}));
-  pros = {at: Date.now(), span: wins.length, list}; store.set('pros', pros); renderPros();
+  pros = {at: Date.now(), span: wins.length, list}; store.set('pros', pros);
+  if (!list.length) prosNext = Date.now() + 10 * 60000;
+  renderPros();
 }
 
 async function fetchProFeed(){
   if (proBusy || !curCid || !pros || !pros.list || !pros.list.length || document.hidden) return;
   proBusy = true;
   try {
-    const r = await net(`https://data-api.polymarket.com/trades?market=${curCid}&limit=1000&filterType=CASH&filterAmount=10&start=${cur}`);
-    if (!r.ok) return;
+    const r = await dataGet(`https://data-api.polymarket.com/trades?market=${curCid}&limit=1000&filterType=CASH&filterAmount=10&start=${cur}`, 8000);
     const set = new Map(pros.list.map(p => [p.w.toLowerCase(), p])); let changed = false;
     for (const x of await r.json()) {
       const p = x.proxyWallet && set.get(x.proxyWallet.toLowerCase()); if (!p) continue;
@@ -1518,9 +1542,10 @@ async function fetchProFeed(){
 
 function renderPros(){
   const meta = $('#proMeta'), ul = $('#proList'), who = $('#proWho'); if (!meta) return;
-  if (!pros || !pros.list) { meta.textContent = 'Finding traders…'; return; }
-  if (!pros.list.length) { meta.textContent = 'None found yet'; }
-  else meta.textContent = `${pros.list.length} traders · last ${Math.round(pros.span / 4)}h`;
+  if (prosNote && !(pros && pros.list && pros.list.length)) { meta.textContent = prosNote; if (!pros || !pros.list) return; }
+  else if (!pros || !pros.list) { meta.textContent = 'Finding traders…'; return; }
+  else if (!pros.list.length) { meta.textContent = `None qualified in the last ${Math.round(pros.span / 4)}h. Checking again soon.`; }
+  if (pros.list.length) meta.textContent = `${pros.list.length} traders · last ${Math.round(pros.span / 4)}h`;
   const tot = proFlow.Up + proFlow.Down;
   $('#proUpBar').style.flexGrow = tot ? proFlow.Up : 1; $('#proDnBar').style.flexGrow = tot ? proFlow.Down : 1;
   $('#proUpBar').parentElement.classList.toggle('empty', !tot);
@@ -2257,6 +2282,7 @@ renderWins();
 connectCL(); connectCb();
 setInterval(fetchOfficial, 30000);
 setTimeout(backfill, 4000); setInterval(backfill, 3600000); renderAccuracy(); renderPros(); setInterval(fetchProFeed, 6000);
+setTimeout(fetchPros, 15000); setInterval(fetchPros, 60000);
 chartInput(); setTf(tfKey);
 volFetch(); setInterval(volFetch, 60000);
 renderNewsList(); setInterval(renderNewsList, 60000); renderConditions();
