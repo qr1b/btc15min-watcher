@@ -266,6 +266,10 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
 .streak{display:flex;align-items:center;gap:4px;margin-top:10px;font-size:12px;color:var(--mute);flex-wrap:wrap}
 .streak span{flex-basis:100%}.streak i{flex:1;max-width:22px;height:18px;border-radius:6px;display:grid;place-items:center;font-style:normal;font-size:10px;font-weight:700;color:#fff}
 .streak i.u{background:var(--up)}.streak i.d{background:var(--down)}.streak i.q{background:var(--track);color:var(--mute)}
+#oddsSpark{margin-top:8px}#oddsSpark svg{display:block;width:100%;height:54px}
+#oddsSpark .cap{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+.qrow>span:first-child{flex-basis:100%;font-weight:500}#bgWrap[hidden]{display:none!important}
+.qrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.qrow select{font:inherit;font-size:15px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px}
 .pttab{width:100%;border-collapse:collapse;font-size:13px}
 .pttab th{font-weight:500;color:var(--mute);text-align:left;padding:4px 4px;border-bottom:1px solid var(--line)}
 .pttab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -307,6 +311,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
       </div>
       <div class="bar" aria-hidden="true"><div id="fill"></div><u id="m1"></u><u id="m2"></u></div>
       <div class="barlabels"><span>Up</span><span id="trig"></span><span>Down</span></div>
+      <div id="oddsSpark" aria-label="Up odds during this window"></div>
       <div class="delay" id="delayNote" hidden></div>
       <div class="trade">
         <div class="tbtns">
@@ -478,8 +483,16 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
         <label><input type="checkbox" id="vib"> Vibrate</label>
         <label><input type="checkbox" id="awake"> Keep screen on</label>
         <label id="bgWrap" hidden><input type="checkbox" id="bgRun"> Alerts in background</label>
+        <label><input type="checkbox" id="resNote"> Tell me each result</label>
         <button class="main" id="enable">Turn on alerts</button>
       </div>
+      <div class="qrow" style="margin-top:12px"><span>Sound</span>
+        <select id="sndType" aria-label="Alert sound"><option value="chime">Chime</option><option value="beep">Beeps</option><option value="alarm">Alarm</option><option value="soft">Soft</option></select>
+        <select id="sndVol" aria-label="Volume"><option value=".1">Quiet</option><option value=".25">Normal</option><option value=".5">Loud</option></select>
+        <button class="ghost" id="sndTest">Test</button></div>
+      <div class="qrow" style="margin-top:10px"><span>Quiet hours</span>
+        <select id="qFrom" aria-label="Quiet from"></select><span>to</span><select id="qTo" aria-label="Quiet until"></select></div>
+      <div class="hint">During quiet hours alerts still show on screen and in History, but make no sound, vibration or notification. “Tell me each result” announces who won each window you watched, with your paper result.</div>
       <div class="hint" id="perm">Tap “Turn on alerts” once so your phone or browser allows sound and notifications. Keep the watcher open: “Keep screen on” stops the phone sleeping while you watch.</div>
     </section>
     <section class="card" id="appCard">
@@ -662,19 +675,28 @@ const NEWS = (() => { const m = new Map(); for (const [t, k] of NEWS_RAW) { cons
 const J = v => typeof v === 'string' ? JSON.parse(v) : v;
 const fmtT = ts => new Date(ts * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
 
-function beep(down){
-  if (!sound || !ctx) return;
-  (down ? [880, 620, 440] : [660, 880, 1100]).forEach((f, i) => {
-    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * .18;
-    o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
-    g.gain.setValueAtTime(.25, t); g.gain.exponentialRampToValueAtTime(.001, t + .16);
-    o.start(t); o.stop(t + .17);
+function quietNow(){
+  const a = store.get('qFrom', -1), b = store.get('qTo', -1); if (a < 0 || b < 0 || a === b) return false;
+  const h = new Date().getHours(); return a < b ? h >= a && h < b : h >= a || h < b;
+}
+function beep(down, force){
+  if ((!sound && !force) || !ctx || (quietNow() && !force)) return;
+  const kind = store.get('sndType', 'chime'), vol = +store.get('sndVol', .25);
+  const P = {chime: [down ? [880, 620, 440] : [660, 880, 1100], .18, .16, 'sine'], beep: [down ? [700, 700, 700] : [1000, 1000, 1000], .2, .1, 'square'],
+    alarm: [down ? [900, 500, 900, 500, 900, 500] : [500, 900, 500, 900, 500, 900], .13, .12, 'sawtooth'], soft: [down ? [520, 390] : [520, 660], .3, .28, 'sine']}[kind] || [];
+  const [notes, gap, len, wave] = P; if (!notes) return;
+  notes.forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * gap;
+    o.type = wave; o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+    g.gain.setValueAtTime(wave === 'sine' ? vol : vol * .4, t); g.gain.exponentialRampToValueAtTime(.001, t + len);
+    o.start(t); o.stop(t + len + .01);
   });
 }
 
 const nativeLN = () => window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform() && Capacitor.Plugins && Capacitor.Plugins.LocalNotifications;
 let nId = 1;
 function notify(msg){
+  if (quietNow()) return;
   const LN = nativeLN();
   if (LN) { try { LN.schedule({ notifications: [{ id: nId++ % 100000, title: 'BTC 15m', body: msg }] }); } catch {} return; }
   try { if (window.Notification && Notification.permission === 'granted') new Notification(`BTC 15m: ${msg}`); } catch {}
@@ -685,7 +707,7 @@ function announce(msg, kind, down){
   el.className = 'show' + (kind ? ' ' + kind : '');
   $('#alertText').textContent = msg;
   beep(down); notify(msg);
-  if (store.get('vib', true)) try { navigator.vibrate && navigator.vibrate(down ? [250, 120, 250, 120, 250] : [400, 150, 400]); } catch {}
+  if (store.get('vib', true) && !quietNow()) try { navigator.vibrate && navigator.vibrate(down ? [250, 120, 250, 120, 250] : [400, 150, 400]); } catch {}
   clearInterval(flashTimer); let n = 0;
   flashTimer = setInterval(() => { document.title = n++ % 2 ? 'BTC 15m watcher' : '🔔 ' + msg; if (n > 20) { clearInterval(flashTimer); updateTitle(); } }, 700);
 }
@@ -942,7 +964,12 @@ async function resolve(){
         if (!won) continue;
         recs.forEach(x => { if (x.w === w && !x.res) { x.res = x.side === won ? 'win' : 'loss'; changed = true; } });
         wlog.forEach(x => { if (x.w === w && !x.res) { x.res = won; wchanged = true; } });
-        (window.paperTrades || []).forEach(x => { if (x.w === w && !x.res && !x.closed) { x.res = won; x.out = x.side === won ? x.sh : 0; window.paperDirty = true; } });
+        const mine = (window.paperTrades || []).filter(x => x.w === w && !x.res && !x.closed), watched = wlog.some(x => x.w === w && !x.res);
+        mine.forEach(x => { x.res = won; x.out = x.side === won ? x.sh : 0; window.paperDirty = true; });
+        if (store.get('resNote', false) && (watched || mine.length) && w >= nowS - 3 * W) {
+          const pl = mine.reduce((a, x) => a + x.out - x.stake, 0), tm = new Date(w * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+          setTimeout(() => announce(`${tm} window: ${won} won.${mine.length ? ` Your paper trade${mine.length > 1 ? 's' : ''}: ${pl >= 0 ? '+' : '−'}$${Math.abs(pl).toFixed(2)}.` : ''}`, '', won === 'Down'), 400);
+        }
       } catch {}
     }
     if (changed) { store.set('recs', recs); renderLog(); }
@@ -1877,10 +1904,32 @@ function onStream(){
   if (!wsRaf) wsRaf = requestAnimationFrame(() => { wsRaf = 0; render(); });
 }
 
+// Up odds through the current window, sampled every 3 seconds
+let oddsW = 0, oddsPts = [], oddsDraw = 0;
+function oddsAdd(t, up){
+  if (oddsW !== cur) { oddsW = cur; oddsPts = []; }
+  const lastP = oddsPts[oddsPts.length - 1];
+  if (lastP && t - lastP[0] < 3) lastP[1] = up; else oddsPts.push([t, up]);
+  if (Date.now() - oddsDraw > 1500) { oddsDraw = Date.now(); drawOdds(); }
+}
+function drawOdds(){
+  const el = $('#oddsSpark'); if (!el) return;
+  if (oddsPts.length < 2) { el.innerHTML = ''; return; }
+  const X = t => ((t - cur) / W * 300).toFixed(1), Y = v => (4 + (1 - Math.min(1, Math.max(0, v))) * 46).toFixed(1);
+  const line = oddsPts.map(([t, v]) => `${X(t)},${Y(v)}`).join(' '), lv = oddsPts[oddsPts.length - 1][1];
+  const hi = Math.max(...oddsPts.map(x => x[1])), lo = Math.min(...oddsPts.map(x => x[1]));
+  el.innerHTML = `<svg viewBox="0 0 300 54" preserveAspectRatio="none" role="img" aria-label="Up odds this window, now ${(lv * 100).toFixed(0)}%">
+    <line x1="0" x2="300" y1="${Y(.5)}" y2="${Y(.5)}" stroke="var(--mute)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" opacity=".5"/>
+    <line x1="0" x2="300" y1="${Y(thr / 100)}" y2="${Y(thr / 100)}" stroke="var(--up)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" opacity=".55"/>
+    <line x1="0" x2="300" y1="${Y(1 - thr / 100)}" y2="${Y(1 - thr / 100)}" stroke="var(--down)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" opacity=".55"/>
+    <polyline points="${line}" fill="none" stroke="${lv >= .5 ? 'var(--up)' : 'var(--down)'}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
+    <div class="cap"><span>Up odds this window</span><span>range ${(lo * 100).toFixed(0)}–${(hi * 100).toFixed(0)}%</span></div>`;
+}
 function accept(v, from){
   src = from; last = v; status = 'live'; lastOk = Date.now();
   const t = Date.now() / 1000;
   hist = hist.filter(h => h.t > t - 40); hist.push({t, Up: v.up, Down: v.dn});
+  oddsAdd(t, v.up);
   check(); snap();
 }
 
@@ -2016,6 +2065,13 @@ function renderStreak(){
   el.innerHTML = `<span>Last 12 windows${known ? ` · ${ups} Up, ${known - ups} Down` : ''} (oldest first)</span>` + out.join('');
 }
 setInterval(renderStreak, 15000); setTimeout(renderStreak, 3000);
+$('#resNote').checked = store.get('resNote', false); $('#resNote').onchange = e => store.set('resNote', e.target.checked);
+$('#sndType').value = store.get('sndType', 'chime'); $('#sndType').onchange = e => { store.set('sndType', e.target.value); $('#sndTest').click(); };
+$('#sndVol').value = String(store.get('sndVol', .25)); if (!$('#sndVol').value) $('#sndVol').value = '.25';
+$('#sndVol').onchange = e => { store.set('sndVol', +e.target.value); $('#sndTest').click(); };
+$('#sndTest').onclick = async () => { try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume(); } catch {} beep(false, true); };
+{ const hrs = '<option value="-1">Off</option>' + Array.from({length: 24}, (_, h) => `<option value="${h}">${new Date(2000, 0, 1, h).toLocaleTimeString([], {hour: 'numeric'})}</option>`).join('');
+  for (const id of ['qFrom', 'qTo']) { const el = $('#' + id); el.innerHTML = hrs; el.value = String(store.get(id, -1)); el.onchange = e => store.set(id, +e.target.value); } }
 twoTap($('#clear'), 'Clear history', () => { recs = []; store.set('recs', recs); renderLog(); });
 function tab(n){
   document.querySelectorAll('.panel').forEach(el => { el.hidden = el.id !== 'p-' + n; });
