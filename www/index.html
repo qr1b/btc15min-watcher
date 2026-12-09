@@ -993,21 +993,46 @@ function twoTap(b, label, fn){
   };
 }
 
-let resolving = false;
+let resolving = false, resolvingAt = 0;
+const settleTry = {}; // window -> {n: failed tries, next: time of next try}
+// Who won a finished window? Polymarket's resolved prices first, then the official final price vs price to beat.
+async function winnerOf(w){
+  const fromPrices = m => { if (!m) return null; const o = J(m.outcomes), p = J(m.outcomePrices).map(Number);
+    const u = p[o.findIndex(x => /up/i.test(x))], d = p[o.findIndex(x => /down/i.test(x))];
+    return u >= .99 && d <= .01 ? 'Up' : d >= .99 && u <= .01 ? 'Down' : null; };
+  try {
+    const r = await net(`https://gamma-api.polymarket.com/events?slug=btc-updown-15m-${w}`, 8000);
+    if (r.ok) { const ev = (await r.json())[0];
+      if (ev) {
+        const won = fromPrices((ev.markets || [])[0]); if (won) return won;
+        let md = ev.eventMetadata; if (typeof md === 'string') { try { md = JSON.parse(md); } catch { md = null; } }
+        const pt = md && +md.priceToBeat, f = md && +(md.finalPrice ?? md.final_price);
+        if (pt > 0 && f > 0) { official[w] = {ptb: pt, fin: f}; return f >= pt ? 'Up' : 'Down'; }
+      } }
+  } catch {}
+  try {
+    const r = await net(`https://gamma-api.polymarket.com/markets?slug=btc-updown-15m-${w}&closed=true`, 8000);
+    if (r.ok) { const won = fromPrices((await r.json())[0]); if (won) return won; }
+  } catch {}
+  const o = official[w]; if (o && o.ptb > 0 && o.fin > 0) return o.fin >= o.ptb ? 'Up' : 'Down';
+  return null;
+}
 async function resolve(){
-  if (resolving) return; resolving = true;
+  if (resolving && Date.now() - resolvingAt < 60000) return; // never stay stuck behind a hung request
+  resolving = true; resolvingAt = Date.now();
   try {
     const nowS = Date.now() / 1000;
-    const ws = [...new Set([...recs, ...wlog, ...(window.paperTrades || []).filter(x => !x.closed)].filter(r => !r.res && nowS > r.w + W + 20).map(r => r.w))];
+    const open = [...recs, ...wlog, ...(window.paperTrades || []).filter(x => !x.closed)].filter(r => !r.res && nowS > r.w + W + 15);
+    const paperWs = new Set((window.paperTrades || []).filter(x => !x.closed && !x.res).map(x => x.w));
+    // newest first, paper trades first, skip windows still backing off after failures
+    const ws = [...new Set(open.map(r => r.w))].filter(w => !(settleTry[w] && settleTry[w].next > nowS))
+      .sort((a, b) => (paperWs.has(b) - paperWs.has(a)) || b - a);
     let changed = false, wchanged = false;
-    for (const w of ws.slice(0, 5)) {
+    for (const w of ws.slice(0, 6)) {
+      const won = await winnerOf(w);
+      if (!won) { const t = settleTry[w] || {n: 0}; t.n++; t.next = nowS + Math.min(3600, 20 * 2 ** Math.min(t.n, 8)); settleTry[w] = t; continue; }
+      delete settleTry[w];
       try {
-        const r = await fetch(`https://gamma-api.polymarket.com/markets?slug=btc-updown-15m-${w}`, {cache: 'no-store'});
-        const m = (await r.json())[0]; if (!m) continue;
-        const o = J(m.outcomes), p = J(m.outcomePrices).map(Number);
-        const u = p[o.findIndex(x => /up/i.test(x))], d = p[o.findIndex(x => /down/i.test(x))];
-        const won = u >= .999 && d <= .001 ? 'Up' : d >= .999 && u <= .001 ? 'Down' : null;
-        if (!won) continue;
         recs.forEach(x => { if (x.w === w && !x.res) { x.res = x.side === won ? 'win' : 'loss'; changed = true; } });
         wlog.forEach(x => { if (x.w === w && !x.res) { x.res = won; wchanged = true; } });
         const mine = (window.paperTrades || []).filter(x => x.w === w && !x.res && !x.closed), watched = wlog.some(x => x.w === w && !x.res);
@@ -2226,7 +2251,7 @@ $('#bkBox').addEventListener('input', () => { const b = $('#bkBox'); if (b.value
 })();
 tab(['live', 'settings', 'history', 'guide'].includes(store.get('tab', 'live')) ? store.get('tab', 'live') : 'live');
 renderLog();
-setInterval(resolve, 10000); resolve();
+setInterval(resolve, 10000); resolve(); setTimeout(resolve, 1500);
 twoTap($('#clearW'), 'Clear', () => { wlog = []; store.set('wlog', wlog); renderWins(); });
 renderWins();
 connectCL(); connectCb();
@@ -2282,7 +2307,7 @@ document.addEventListener('visibilitychange', () => {
   setAwake();
   if (document.hidden) { hiddenAt = Date.now(); return; }
   // Catch up straight away after coming back to the app
-  try { wsTry = 0; ensureStream(); refreshCandles(); } catch {}
+  try { wsTry = 0; ensureStream(); refreshCandles(); resolve(); } catch {}
   const away = hiddenAt ? (Date.now() - hiddenAt) / 1000 : 0;
   graceUntil = Date.now() + 8000;
   if (away > 30) {
