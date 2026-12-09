@@ -263,6 +263,9 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
 .heat td{text-align:center;padding:6px 1px;border-radius:8px;cursor:pointer;line-height:1.15;background:var(--inner)}
 .heat td small{display:block;font-size:10px;opacity:.7}
 .heat td.sel{outline:2px solid var(--ink);outline-offset:-2px}
+.streak{display:flex;align-items:center;gap:4px;margin-top:10px;font-size:12px;color:var(--mute);flex-wrap:wrap}
+.streak span{flex-basis:100%}.streak i{flex:1;max-width:22px;height:18px;border-radius:6px;display:grid;place-items:center;font-style:normal;font-size:10px;font-weight:700;color:#fff}
+.streak i.u{background:var(--up)}.streak i.d{background:var(--down)}.streak i.q{background:var(--track);color:var(--mute)}
 .pttab{width:100%;border-collapse:collapse;font-size:13px}
 .pttab th{font-weight:500;color:var(--mute);text-align:left;padding:4px 4px;border-bottom:1px solid var(--line)}
 .pttab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -325,6 +328,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
     <section class="card">
       <div class="btc-h"><div><span class="status" id="btcSrc">Bitcoin · connecting…</span><b id="btcP">--</b></div><div id="btcD" class="status">Loading…</div></div>
       <div class="ptb"><span>Price to beat</span><b id="ptbV">--</b><span id="ptbS"></span></div>
+      <div class="streak" id="streak" aria-label="Recent window results"></div>
       <div class="tfbar" role="group" aria-label="Timeframe">
         <button data-tf="1m">1m</button><button data-tf="5m">5m</button><button data-tf="15m">15m</button><button data-tf="1h">1h</button><button data-tf="4h">4h</button><button data-tf="1D">1D</button>
       </div>
@@ -392,6 +396,14 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
       <div class="set">
         <div class="row"><label for="win">Time window</label><input type="range" id="win" min="1" max="15" step="1"><b id="winVal">Any time</b></div>
         <div class="hint">Only alert in the last part of the 15 minutes.</div>
+      </div>
+      <div class="set">
+        <label><input type="checkbox" id="autoPt"> Auto paper-trade my alerts</label>
+        <div class="hint">Places a paper trade at your stake every time the main alert fires, so the History tab shows how your alert setting really performs.</div>
+      </div>
+      <div class="set">
+        <div class="row"><label for="heads">Heads-up before the close</label><input type="range" id="heads" min="0" max="5" step="1"><b id="headsVal">Off</b></div>
+        <div class="hint">A short summary of each window this long before it ends: who leads, the odds, and how far Bitcoin is from the price to beat.</div>
       </div>
     </section>
 
@@ -687,6 +699,7 @@ function fire(side, mid, ask, left){
   recs.push({w: cur, side, p, mid, left: Math.max(0, Math.round(left)), t: Date.now(), res: null, fr: pr == null ? null : +(1 - pr).toFixed(3), vl: volLvl, nw: !!newsState().active});
   recs = recs.slice(-500); store.set('recs', recs); renderLog();
   announce(msg, '');
+  if (store.get('autoPt', false) && window.paperBuy) setTimeout(() => window.paperBuy(side, true), 50);
 }
 
 function reversal(side, p, peak){
@@ -1976,6 +1989,33 @@ $('#fast').value = fast; $('#fastVal').textContent = fastTxt();
 $('#fast').oninput = e => { fast = +e.target.value; store.set('fast', fast); $('#fastVal').textContent = fastTxt(); };
 { const t = v => v ? `Last ${v} min` : 'Off', el = $('#cross'); el.value = store.get('cross', 0); $('#crossVal').textContent = t(+el.value);
   el.oninput = e => { crossMin = +e.target.value; store.set('cross', crossMin); $('#crossVal').textContent = t(+e.target.value); }; }
+$('#autoPt').checked = store.get('autoPt', false);
+$('#autoPt').onchange = e => store.set('autoPt', e.target.checked);
+{ const t = v => v ? `${v} min left` : 'Off', el = $('#heads'); el.value = store.get('heads', 0); $('#headsVal').textContent = t(+el.value);
+  el.oninput = e => { store.set('heads', +e.target.value); $('#headsVal').textContent = t(+e.target.value); }; }
+let headsDone = 0;
+setInterval(() => {
+  const m = store.get('heads', 0); if (!m || !last || last.delayed || status !== 'live') return;
+  const left = cur + W - Date.now() / 1000;
+  if (headsDone === cur || left > m * 60 || left < m * 60 - 30) return;
+  headsDone = cur;
+  const lead = last.up >= last.dn ? 'Up' : 'Down', pr = Math.max(last.up, last.dn), d = $('#btcD').textContent;
+  const mm = d.match(/^(Up|Down) by (\$[\d.,]+)/), where = mm ? `Bitcoin is ${mm[2]} ${mm[1] === 'Up' ? 'above' : 'below'} the price to beat` : 'Bitcoin price unknown';
+  announce(`${mmss(Math.round(left))} left: ${lead} leads at ${(pr * 100).toFixed(0)}%. ${where}.`, '', lead === 'Down');
+}, 2000);
+function renderStreak(){
+  const el = $('#streak'); if (!el || !cur) return;
+  const out = [];
+  for (let k = 12; k >= 1; k--) {
+    const w = cur - k * W, o = official[w], lg = wlog.find(x => x.w === w && x.res);
+    const r = o && o.ptb > 0 && o.fin > 0 ? (o.fin >= o.ptb ? 'Up' : 'Down') : lg ? lg.res : null;
+    const tm = new Date(w * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+    out.push(`<i class="${r === 'Up' ? 'u' : r === 'Down' ? 'd' : 'q'}" title="${tm}: ${r || 'unknown'}">${r ? r[0] : '?'}</i>`);
+  }
+  const known = out.filter(x => !x.includes('"q"')).length, ups = out.filter(x => x.includes('"u"')).length;
+  el.innerHTML = `<span>Last 12 windows${known ? ` · ${ups} Up, ${known - ups} Down` : ''} (oldest first)</span>` + out.join('');
+}
+setInterval(renderStreak, 15000); setTimeout(renderStreak, 3000);
 twoTap($('#clear'), 'Clear history', () => { recs = []; store.set('recs', recs); renderLog(); });
 function tab(n){
   document.querySelectorAll('.panel').forEach(el => { el.hidden = el.id !== 'p-' + n; });
@@ -2301,7 +2341,8 @@ const markOf = t => { if (t.w !== cur || !last || last.delayed) return null; con
 const pnlOf = t => t.res ? t.out - t.stake : t.closed ? t.out - t.stake : null;
 function balance(){ let b = pt.start; for (const t of window.paperTrades) { b -= t.stake; if (t.res || t.closed) b += t.out; } return b; }
 
-function buy(side){
+window.paperBuy = (side, auto) => buy(side, auto);
+function buy(side, auto){
   const ask = side === 'Up' ? last && last.aUp : last && last.aDn, left = cur + W - nowS();
   if (!last || last.delayed || !(ask > 0 && ask < 1)) { flashMsg('No live ask price right now, so the paper order can’t fill.'); return; }
   if (left < 3) { flashMsg('This window is closing.'); return; }
@@ -2309,7 +2350,7 @@ function buy(side){
   store.set('ptStake', stake);
   const c = costOf(ask), ai = window.aiLatest ? window.aiLatest() : null;
   window.paperTrades.push({id: Date.now().toString(36), w: cur, side, ask, c, stake, sh: stake / c, t: nowS(), left: Math.round(left),
-    ai: ai ? ai.call : null, res: null, closed: false, out: 0});
+    ai: ai ? ai.call : null, res: null, closed: false, out: 0, auto: !!auto});
   save(); flashMsg(`Paper bought ${side}: ${money(stake)} at ${cents(ask)} (${(stake / c).toFixed(2)} shares, pays ${money(stake / c)} if ${side} wins).`);
 }
 function sell(id){
@@ -2383,7 +2424,7 @@ function ptRender(){
   $('#ptCmp').innerHTML = compare().map(([n, k, v, txt]) => `<div><span>${n} · ${k}</span><b style="color:${v == null ? 'inherit' : v >= 0 ? 'var(--up)' : 'var(--down)'}">${txt || `${signed(v / k)} per $100`}</b></div>`).join('');
   $('#ptRows').innerHTML = T.slice(-100).reverse().map(t => { const pl = pnlOf(t);
     const r = t.res ? (t.res === t.side ? 'Won ' : 'Lost ') + signed(pl) : t.closed ? 'Sold ' + signed(pl) : t.w === cur ? 'Open' : 'Settling';
-    return `<tr><td>${fmtT(t.w)}<br><span class="hint">${mmss(t.left)} left${t.ai ? ' · AI: ' + t.ai : ''}</span></td><td><b class="${t.side === 'Up' ? 'pt-up' : 'pt-dn'}">${t.side}</b> at ${cents(t.ask)}<br><span class="hint">${money(t.stake)} stake</span></td><td class="n ${pl == null ? '' : pl >= 0 ? 'pt-up' : 'pt-dn'}">${String(r).replace(/^(Won|Lost|Sold|Open)\s+/, '$1<br>')}</td></tr>`; }).join('')
+    return `<tr><td>${fmtT(t.w)}<br><span class="hint">${mmss(t.left)} left${t.auto ? ' · auto' : ''}${t.ai ? ' · AI: ' + t.ai : ''}</span></td><td><b class="${t.side === 'Up' ? 'pt-up' : 'pt-dn'}">${t.side}</b> at ${cents(t.ask)}<br><span class="hint">${money(t.stake)} stake</span></td><td class="n ${pl == null ? '' : pl >= 0 ? 'pt-up' : 'pt-dn'}">${String(r).replace(/^(Won|Lost|Sold|Open)\s+/, '$1<br>')}</td></tr>`; }).join('')
     || '<tr><td colspan="3" class="hint">No paper trades yet. Use the Paper buy buttons on the Live tab.</td></tr>';
 }
 
