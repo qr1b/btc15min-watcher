@@ -26,6 +26,7 @@ jobs:
       - name: Install and copy the web app into Android
         run: |
           npm install
+          sed -i "s/__APP_VERSION__/1.0.${{ github.run_number }}/" www/index.html
           npx cap sync android
 
       - name: Check signing secrets
