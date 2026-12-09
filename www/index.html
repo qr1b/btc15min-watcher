@@ -25,6 +25,8 @@
   --up:#36efb2;--down:#ff6286;--accent:#7d80ff;--accent2:#c57dff;color-scheme:dark}}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root{--glass:var(--glass-solid)}}
 *{box-sizing:border-box}
+html,body{overflow-x:hidden}
+main>*,.panel,.panel>*,.card{min-width:0}
 html{background:var(--bg)}
 body{margin:0;min-height:100vh;color:var(--ink);font:400 16px/1.45 "Space Grotesk",system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
 body::before{content:"";position:fixed;inset:0;z-index:-1;
@@ -32,7 +34,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;
     radial-gradient(38vmax 38vmax at 8% 4%,var(--b1),transparent 65%),
     radial-gradient(34vmax 34vmax at 100% 30%,var(--b2),transparent 65%),
     radial-gradient(40vmax 40vmax at 30% 100%,var(--b3),transparent 65%)}
-main{max-width:720px;margin:0 auto;padding:max(20px,calc(env(safe-area-inset-top) + 10px)) max(16px,env(safe-area-inset-right)) calc(64px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));display:grid;gap:14px}
+main{grid-template-columns:minmax(0,1fr);max-width:720px;margin:0 auto;padding:max(20px,calc(env(safe-area-inset-top) + 10px)) max(16px,env(safe-area-inset-right)) calc(64px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));display:grid;gap:14px}
 h1{font-size:20px;margin:0;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 h3{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em}
 
@@ -136,7 +138,9 @@ button.ghost{background:transparent;border:1px solid var(--edge);color:var(--mut
 
 /* stats and lists */
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
-.stats div{background:var(--inner);border-radius:14px;padding:11px 12px}
+.stats div{background:var(--inner);border-radius:14px;padding:11px 12px;min-width:0}
+.stats b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:400px){.stats{gap:6px}.stats div{padding:9px 9px}.stats b{font-size:clamp(13px,4.7vw,17px)!important}.stats span{font-size:11px}}
 .stats b{display:block;font-size:20px;letter-spacing:-.02em}
 .stats span{display:block;font-size:12px;color:var(--mute);line-height:1.3;margin-top:2px}
 #log,#buckets,#wstats,#accBins{list-style:none;margin:0;padding:0;font-size:14px}
@@ -206,6 +210,8 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
 .lead{margin:0;color:var(--mute);font-size:14px}
 
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sides>*,.hero>*{min-width:0}.ai-row>*{max-width:100%}
+@media (max-width:360px){.side{padding:12px 10px 10px}.side .pct{font-size:28px!important}.side .mult{font-size:17px}.side .pay{font-size:11.5px}}
 @media (max-width:420px){.side .pct{font-size:34px}.clock b{font-size:34px}.chartbox{height:300px}h1{font-size:18px}}
 @media (prefers-reduced-motion:reduce){#alert.show{animation:none}.bar div,.side,.tabs button{transition:none}}
 
@@ -242,7 +248,8 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
 .ptpos b.up,.pt-up{color:var(--up)}.ptpos b.dn,.pt-dn{color:var(--down)}
 .pttab{width:100%;border-collapse:collapse;font-size:13px}
 .pttab th{font-weight:500;color:var(--mute);text-align:left;padding:4px 4px;border-bottom:1px solid var(--line)}
-.pttab td{padding:6px 4px;border-bottom:1px solid var(--line);white-space:nowrap}
+.pttab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+.pttab td .hint{font-size:12px;margin:0}
 .pttab .n{text-align:right}
 .ptscroll{overflow-x:auto;margin-top:10px;max-height:320px;overflow-y:auto}
 .cmp{display:grid;gap:6px;margin-top:12px}
@@ -436,6 +443,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
         <label><input type="checkbox" id="sound"> Play sound</label>
         <label><input type="checkbox" id="vib"> Vibrate</label>
         <label><input type="checkbox" id="awake"> Keep screen on</label>
+        <label id="bgWrap" hidden><input type="checkbox" id="bgRun"> Alerts in background</label>
         <button class="main" id="enable">Turn on alerts</button>
       </div>
       <div class="hint" id="perm">Tap “Turn on alerts” once so your phone or browser allows sound and notifications. Keep the watcher open: “Keep screen on” stops the phone sleeping while you watch.</div>
@@ -453,7 +461,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
       <div class="note" id="ptsNote">Practice with pretend money at real prices. Trades fill at the best ask plus Polymarket’s taker fee and settle on the real result.</div>
       <div class="cmp" id="ptCmp"></div>
       <div class="row" style="margin-top:12px;justify-content:flex-start;gap:8px"><span class="hint">Starting balance $</span><input type="number" id="ptStart" min="10" step="10" style="width:90px;font:inherit;font-size:16px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px" aria-label="Starting paper balance"></div>
-      <div class="ptscroll"><table class="pttab"><thead><tr><th>Window</th><th>Side</th><th class="n">Price</th><th class="n">Stake</th><th class="n">Result</th></tr></thead><tbody id="ptRows"></tbody></table></div>
+      <div class="ptscroll"><table class="pttab"><thead><tr><th>Window</th><th>Trade</th><th class="n">Result</th></tr></thead><tbody id="ptRows"></tbody></table></div>
     </section>
     <section class="card">
       <div class="row"><h3>Hit rate</h3><button class="ghost" id="clear">Clear history</button></div>
@@ -1925,6 +1933,32 @@ $('#vib').onchange = e => { store.set('vib', e.target.checked); if (e.target.che
 $('#awake').checked = store.get('awake', false);
 $('#awake').onchange = e => { store.set('awake', e.target.checked); setAwake(); if (e.target.checked && !navigator.wakeLock) $('#perm').textContent = 'This browser can’t keep the screen on. Change your phone’s screen timeout instead.'; };
 setAwake();
+// Android app: a foreground service keeps the watcher alive when you leave the app
+const FGS = () => window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform() && Capacitor.Plugins && Capacitor.Plugins.ForegroundService;
+let bgTimer = 0;
+const bgBody = () => {
+  if (!last || status !== 'live') return 'Watching for alerts…';
+  const left = Math.max(0, Math.round(cur + W - Date.now() / 1000));
+  return `Up ${(last.up * 100).toFixed(0)}% · Down ${(last.dn * 100).toFixed(0)}% · ${mmss(left)} left · alert at ${thr}%`;
+};
+async function setBg(on){
+  const F = FGS(); if (!F) return;
+  try {
+    if (on) {
+      try { await F.requestPermissions(); } catch {}
+      const opts = {id: 4242, title: 'BTC 15m watcher is running', body: bgBody(), smallIcon: 'ic_stat_watch', serviceType: 1073741824, silent: true, buttons: [{title: 'Stop', id: 1}]};
+      await F.startForegroundService(opts);
+      clearInterval(bgTimer); bgTimer = setInterval(() => { F.updateForegroundService({...opts, body: bgBody()}).catch(() => {}); }, 15000);
+    } else { clearInterval(bgTimer); await F.stopForegroundService(); }
+  } catch (e) { $('#perm').textContent = 'Couldn’t start background alerts: ' + (e && e.message || e); $('#bgRun').checked = false; store.set('bgRun', false); }
+}
+if (FGS()) {
+  $('#bgWrap').hidden = false;
+  $('#bgRun').checked = store.get('bgRun', false);
+  $('#bgRun').onchange = e => { store.set('bgRun', e.target.checked); setBg(e.target.checked); if (e.target.checked) $('#perm').textContent = 'Background alerts on: a small notification shows the live odds while the watcher runs. If alerts still stop, set the app’s battery use to “Unrestricted” in Android settings.'; };
+  try { FGS().addListener('buttonClicked', () => { $('#bgRun').checked = false; store.set('bgRun', false); setBg(false); }); } catch {}
+  if ($('#bgRun').checked) setBg(true);
+}
 document.addEventListener('visibilitychange', () => {
   setAwake();
   if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -1934,7 +1968,7 @@ document.addEventListener('visibilitychange', () => {
   graceUntil = Date.now() + 8000;
   if (away > 30) {
     $('#alert').className = 'show fast';
-    $('#alertText').textContent = `Tab was in the background for ${mmss(Math.round(away))}. Alerts may have been late or missed.`;
+    $('#alertText').textContent = (FGS() && $('#bgRun').checked) ? `Welcome back. You were away for ${mmss(Math.round(away))}.` : `${FGS() ? 'The app' : 'This tab'} was in the background for ${mmss(Math.round(away))}. Alerts may have been late or missed.${FGS() ? ' Turn on “Alerts in background” in Alerts to prevent this.' : ''}`;
   }
 });
 setInterval(() => {
@@ -2196,8 +2230,8 @@ function ptRender(){
   $('#ptCmp').innerHTML = compare().map(([n, k, v, txt]) => `<div><span>${n} · ${k}</span><b style="color:${v == null ? 'inherit' : v >= 0 ? 'var(--up)' : 'var(--down)'}">${txt || `${signed(v / k)} per $100`}</b></div>`).join('');
   $('#ptRows').innerHTML = T.slice(-100).reverse().map(t => { const pl = pnlOf(t);
     const r = t.res ? (t.res === t.side ? 'Won ' : 'Lost ') + signed(pl) : t.closed ? 'Sold ' + signed(pl) : t.w === cur ? 'Open' : 'Settling';
-    return `<tr><td>${fmtT(t.w)}<br><span class="hint">${mmss(t.left)} left${t.ai ? ' · AI: ' + t.ai : ''}</span></td><td class="${t.side === 'Up' ? 'pt-up' : 'pt-dn'}">${t.side}</td><td class="n">${cents(t.ask)}</td><td class="n">${money(t.stake)}</td><td class="n ${pl == null ? '' : pl >= 0 ? 'pt-up' : 'pt-dn'}">${r}</td></tr>`; }).join('')
-    || '<tr><td colspan="5" class="hint">No paper trades yet. Use the Paper buy buttons on the Live tab.</td></tr>';
+    return `<tr><td>${fmtT(t.w)}<br><span class="hint">${mmss(t.left)} left${t.ai ? ' · AI: ' + t.ai : ''}</span></td><td><b class="${t.side === 'Up' ? 'pt-up' : 'pt-dn'}">${t.side}</b> at ${cents(t.ask)}<br><span class="hint">${money(t.stake)} stake</span></td><td class="n ${pl == null ? '' : pl >= 0 ? 'pt-up' : 'pt-dn'}">${String(r).replace(/^(Won|Lost|Sold|Open)\s+/, '$1<br>')}</td></tr>`; }).join('')
+    || '<tr><td colspan="3" class="hint">No paper trades yet. Use the Paper buy buttons on the Live tab.</td></tr>';
 }
 
 $('#ptStake').value = store.get('ptStake', 10);
