@@ -469,6 +469,9 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
 /* glass logo to match the app icon */
 .logo{background:radial-gradient(30px 30px at 25% 20%,rgba(255,170,60,.95),transparent 70%),radial-gradient(30px 30px at 90% 95%,rgba(70,110,255,.85),transparent 70%),linear-gradient(150deg,#3a1d0a,#14122e 55%,#0b0f2a);
   color:#ffe1b0;text-shadow:0 0 10px rgba(247,147,26,.7);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 0 0 1px rgba(255,255,255,.18),0 6px 18px rgba(247,147,26,.25)}
+
+.ctx{margin-top:10px}.ctx div{font-size:12.5px;padding:7px 10px}.ctx b{font-weight:600;text-align:right}
+.ctx div.warn{background:color-mix(in srgb,var(--warn) 14%,transparent)}
 .confetti{position:fixed;inset:0;width:100%;height:100%;z-index:69;pointer-events:none}
 .lossglow{position:fixed;inset:0;z-index:68;pointer-events:none;box-shadow:inset 0 0 90px 10px rgba(238,63,103,.55);animation:glow 1.2s ease-out forwards}
 @keyframes glow{from{opacity:0}25%{opacity:1}to{opacity:0}}
@@ -610,6 +613,7 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
         <div><b id="frAsk">--</b><span id="frAskL">Polymarket ask</span></div>
         <div><b id="frSwing">--</b><span>Typical swing to close</span></div>
       </div>
+      <div class="cmp ctx" id="frCtx"></div>
       <div class="note" id="frNote">Gathering Bitcoin data for the flip-risk estimate…</div>
       <details class="src"><summary>About this data</summary><div class="note" id="btcNote"></div></details>
     </section>
@@ -739,7 +743,7 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
         <div><b id="ptsNet">--</b><span>Net profit</span></div>
         <div><b id="ptsWin">--</b><span id="ptsWinL">Won</span></div>
       </div>
-      <div class="note" id="ptsNote">Practice with pretend money at real prices. Trades fill at the best ask plus Polymarket’s taker fee and settle on the real result.</div>
+      <div class="note" id="ptsNote">Practice with pretend money at real prices. Orders fill 1–2 seconds after you tap, against Polymarket’s real order book (a big stake walks up through the price levels), pay the taker fee on every level, and settle on the real result. Sells hit the bids the same way.</div>
       <div id="ptCurve"></div>
       <div class="ptk" id="ptK"></div>
       <div class="cmp" id="ptCmp"></div>
@@ -888,6 +892,9 @@ const store = {
   set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
 const W = 900;
+// device clock offset from Coinbase server time (ms); every window/countdown calculation uses sNow()
+let clockOff = 0, clockInfo = null;
+const sNow = () => (Date.now() + clockOff) / 1000;
 let thr = store.get('thr', 90), sound = store.get('sound', true), win = store.get('win', 15), recs = store.get('recs', []);
 let cur = 0, tok = null, src = 'gamma', last = null, alerted = {}, status = 'connecting', lastOk = Date.now(), ctx = null, flashTimer = null;
 let clAt = 0, lastBtc = Date.now(), cbLast = null, sock = null, sockPing = 0, sockTry = 0, feedLost = false, lostAt = 0, wlog = store.get('wlog', []), watch = {}, hist = [], lastFast = {}, rev = store.get('rev', 10), fast = store.get('fast', 10);
@@ -993,7 +1000,7 @@ function volCalc(){
 }
 
 function newsState(){
-  const now = Date.now() / 1000;
+  const now = sNow();
   const active = NEWS.find(e => now >= e.t - 600 && now <= e.t + (e.fed ? 2700 : 900));
   const next = NEWS.find(e => e.t > now);
   return {active, next, now};
@@ -1030,7 +1037,7 @@ function renderConditions(){
 
 function renderNewsList(){
   const ul = $('#newsList'); if (!ul) return; ul.textContent = '';
-  const now = Date.now() / 1000;
+  const now = sNow();
   NEWS.filter(e => e.t > now - 900 && (e.major || e.t - now < 7 * 86400)).slice(0, 8).forEach(e => {
     const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
     a.textContent = e.name; b.textContent = fmtWhen(e.t);
@@ -1052,7 +1059,7 @@ function gateWhy(side){
 
 function check(){
   if (!last || last.delayed) return;
-  const nowS = Date.now() / 1000, left = cur + W - nowS;
+  const nowT = sNow(), left = cur + W - nowT;
   for (const [side, p, ask] of [['Up', last.up, last.aUp], ['Down', last.dn, last.aDn]]) {
     if (p < (thr - 5) / 100) alerted[side] = false;
     else if (p >= thr / 100 && !alerted[side] && left <= win * 60 && !pausedWhy() && !gateWhy(side)) fire(side, p, ask, left);
@@ -1061,11 +1068,11 @@ function check(){
       w.peak = Math.max(w.peak, p);
       if (rev > 0 && p <= w.peak - rev / 100) reversal(side, p, w.peak);
     }
-    if (fast > 0 && (lastFast[side] || 0) < nowS - 60) {
-      const old = hist.find(h => h.t >= nowS - 30 && h.t <= nowS - 5);
+    if (fast > 0 && (lastFast[side] || 0) < nowT - 60) {
+      const old = hist.find(h => h.t >= nowT - 30 && h.t <= nowT - 5);
       if (old && p - old[side] >= fast / 100) {
-        lastFast[side] = nowS;
-        announce(`${side} jumped +${Math.round((p - old[side]) * 100)} pts in ${Math.round(nowS - old.t)}s → ${Math.round(p * 100)}%`, 'fast');
+        lastFast[side] = nowT;
+        announce(`${side} jumped +${Math.round((p - old[side]) * 100)} pts in ${Math.round(nowT - old.t)}s → ${Math.round(p * 100)}%`, 'fast');
       }
     }
   }
@@ -1115,7 +1122,7 @@ function renderStats(){
 
 function snap(){
   if (!last || status !== 'live') return;
-  const left = cur + W - Date.now() / 1000;
+  const left = cur + W - sNow();
   let e = wlog.find(x => x.w === cur), changed = false;
   for (const k of [300, 180, 120, 60]) {
     if (left <= k && left > k - 20 && !(e && e.s[k])) {
@@ -1213,24 +1220,24 @@ async function resolve(){
   if (resolving && Date.now() - resolvingAt < 60000) return; // never stay stuck behind a hung request
   resolving = true; resolvingAt = Date.now();
   try {
-    const nowS = Date.now() / 1000;
-    const open = [...recs, ...wlog, ...(window.paperTrades || []).filter(x => !x.closed)].filter(r => !r.res && nowS > r.w + W + 15);
+    const nowR = sNow();
+    const open = [...recs, ...wlog, ...(window.paperTrades || []).filter(x => !x.closed)].filter(r => !r.res && nowR > r.w + W + 15);
     const paperWs = new Set((window.paperTrades || []).filter(x => !x.closed && !x.res).map(x => x.w));
     // newest first, paper trades first, skip windows still backing off after failures
-    const ws = [...new Set(open.map(r => r.w))].filter(w => !(settleTry[w] && settleTry[w].next > nowS))
+    const ws = [...new Set(open.map(r => r.w))].filter(w => !(settleTry[w] && settleTry[w].next > nowR))
       .sort((a, b) => (paperWs.has(b) - paperWs.has(a)) || b - a);
     let changed = false, wchanged = false;
     for (const w of ws.slice(0, 6)) {
       const won = await winnerOf(w);
-      if (!won) { const t = settleTry[w] || {n: 0}; t.n++; t.next = nowS + Math.min(3600, 20 * 2 ** Math.min(t.n, 8)); settleTry[w] = t; continue; }
+      if (!won) { const t = settleTry[w] || {n: 0}; t.n++; t.next = nowR + Math.min(3600, 20 * 2 ** Math.min(t.n, 8)); settleTry[w] = t; continue; }
       delete settleTry[w];
       try {
         recs.forEach(x => { if (x.w === w && !x.res) { x.res = x.side === won ? 'win' : 'loss'; changed = true; } });
         wlog.forEach(x => { if (x.w === w && !x.res) { x.res = won; wchanged = true; } });
         const mine = (window.paperTrades || []).filter(x => x.w === w && !x.res && !x.closed), watched = wlog.some(x => x.w === w && !x.res);
         mine.forEach(x => { x.res = won; x.out = x.side === won ? x.sh : 0; window.paperDirty = true; });
-        if (mine.length && w >= nowS - 3 * W && window.celebrate) { const net = mine.reduce((a, x) => a + x.out - x.stake, 0); setTimeout(() => window.celebrate(net, won, w), 250); }
-        if (store.get('resNote', false) && (watched || mine.length) && w >= nowS - 3 * W) {
+        if (mine.length && w >= nowR - 3 * W && window.celebrate) { const net = mine.reduce((a, x) => a + x.out - x.stake, 0); setTimeout(() => window.celebrate(net, won, w), 250); }
+        if (store.get('resNote', false) && (watched || mine.length) && w >= nowR - 3 * W) {
           const pl = mine.reduce((a, x) => a + x.out - x.stake, 0), tm = new Date(w * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
           setTimeout(() => announce(`${tm} window: ${won} won.${mine.length ? ` Your paper trade${mine.length > 1 ? 's' : ''}: ${pl >= 0 ? '+' : '−'}$${Math.abs(pl).toFixed(2)}.` : ''}`, '', won === 'Down'), 400);
         }
@@ -1256,7 +1263,7 @@ const cbLive = () => Date.now() - lastBtc < 8000;
 const btcLost = () => !clLive() && !cbLive() && Date.now() - Math.max(clAt, lastBtc) > 20000;
 const basisVal = () => clLive() && clBasis != null ? clBasis : histBasis != null ? histBasis : clBasis != null ? clBasis : 0;
 const basisSrc = () => clLive() && clBasis != null ? 'live' : histBasis != null ? 'history' : clBasis != null ? 'live' : 'none';
-const nowS = () => Date.now() / 1000;
+const nowS = sNow;
 
 function pushTick(arr, t, p){
   const L = arr[arr.length - 1];
@@ -1688,9 +1695,30 @@ function fairAsk(q){
   return lo;
 }
 let riskHist = [];
+// market and data context: spread, depth, distance in swings, Coinbase vs Chainlink, device clock
+function drawCtx(m){
+  const el = $('#frCtx'); if (!el) return;
+  const c = v => v == null || !isFinite(v) ? '--' : (v * 100).toFixed(1) + '¢', usd = v => v == null ? '--' : '$' + Math.round(v).toLocaleString();
+  const live = last && !last.delayed, rows = [];
+  if (m) { const z = m.d / m.sd;
+    rows.push(['Distance to target', `${Math.abs(z).toFixed(2)} swings ${z >= 0 ? 'above' : 'below'}`, Math.abs(z) < .5 ? 'warn' : '']); }
+  if (live) {
+    rows.push(['Spread (ask − bid)', `Up ${c(last.aUp - last.bUp)} · Down ${c(last.aDn - last.bDn)}`]);
+    rows.push(['On offer within 1¢', `Up ${usd(last.dUp)} · Down ${usd(last.dDn)}`]);
+  }
+  const b = basisVal(), bs = basisSrc();
+  if (bs === 'none') rows.push(['Chainlink vs Coinbase', 'not measured yet', 'warn']);
+  else {
+    const unc = bs === 'live' ? null : histSd;
+    rows.push(['Chainlink vs Coinbase', `${b >= 0 ? '+' : '−'}$${Math.abs(b).toFixed(2)}${unc ? ` ±$${unc.toFixed(0)}` : ''} · ${bs === 'live' ? 'live' : 'from recent official prices'}`,
+      m && unc && Math.abs(m.spot) < 2 * unc ? 'warn' : '']);
+  }
+  if (clockInfo) rows.push(['Device clock', Math.abs(clockInfo.off) < 250 ? 'in sync' : `${(Math.abs(clockInfo.off) / 1000).toFixed(1)}s ${clockInfo.off > 0 ? 'slow' : 'fast'} · corrected`]);
+  el.innerHTML = rows.map(([k, v, w]) => `<div class="${w || ''}"><span>${k}</span><b>${v}</b></div>`).join('');
+}
 function drawRisk(){
   const m = estimate(), set = (id, t, c) => { const e = $(id); e.textContent = t; e.style.color = c || ''; };
-  const blank = () => { for (const id of ['#frRisk', '#frWin', '#frEdge', '#frFair', '#frAsk', '#frSwing']) set(id, '--'); };
+  const blank = () => { for (const id of ['#frRisk', '#frWin', '#frEdge', '#frFair', '#frAsk', '#frSwing']) set(id, '--'); drawCtx(null); };
   if (!m) { blank(); riskHist = []; $('#frNote').textContent = ptb ? 'Gathering Bitcoin data for the flip-risk estimate…' : 'Waiting for this window’s price to beat…'; return; }
   const lead = m.pUp >= .5 ? 'Up' : 'Down', hold = lead === 'Up' ? m.pUp : 1 - m.pUp;
   const live = last && !last.delayed;
@@ -1712,7 +1740,7 @@ function drawRisk(){
   const fair = fairAsk(hold), ask = askOf(lead);
   set('#frFair', (fair * 100).toFixed(1) + '¢'); $('#frFairL').textContent = `${lead} worth paying up to`;
   set('#frAsk', ask ? (ask * 100).toFixed(1) + '¢' : '--', ask ? (ask <= fair ? 'var(--up)' : 'var(--down)') : ''); $("#frAskL").textContent = `${lead} ask now`;
-  set('#frSwing', '±$' + m.sd.toFixed(0));
+  set('#frSwing', '±$' + m.sd.toFixed(0)); drawCtx(m);
   $('#frSrc').textContent = m.combined ? (combo.pick === 'market' ? 'following market' : combo.pick === 'model' ? 'model' : 'model + market') : calib && calib.ready ? 'calibrated model' : 'model estimate';
   const tail = twapL && m.tau < twapL ? ` Settlement is the ${twapL}-second average, now tracking $${Math.abs(m.d).toFixed(0)} ${m.d >= 0 ? 'above' : 'below'} the price to beat.` : '';
   const pc = v => (v * 100).toFixed(0) + '%', mUp = m.pModel, kUp = m.pMarket;
@@ -1846,7 +1874,7 @@ async function loadOlder(){
 
 function cLive(p){
   if (!raw.length || !(p > 0)) return;
-  const g = TF[tfKey].g, b = Math.floor(Date.now() / 1000 / g) * g, L = raw[raw.length - 1];
+  const g = TF[tfKey].g, b = Math.floor(sNow() / g) * g, L = raw[raw.length - 1];
   if (b === L.t) { L.h = Math.max(L.h, p); L.l = Math.min(L.l, p); L.c = p; }
   else if (b > L.t) raw.push({t: b, o: L.c, h: Math.max(L.c, p), l: Math.min(L.c, p), c: p, v: 0});
   agg();
@@ -1998,7 +2026,7 @@ function legend(c, prev, extra){
 function lwLegend(){
   if (!cds.length) { legend(null); return; }
   if (lwHover) { const i = cds.findIndex(c => c.t === lwHover.time || c.t === +lwHover.time); if (i >= 0) { legend(cds[i], cds[i - 1]); return; } }
-  const L = cds[cds.length - 1], s = TF[tfKey].s, left = Math.max(0, Math.round(L.t + s - Date.now() / 1000));
+  const L = cds[cds.length - 1], s = TF[tfKey].s, left = Math.max(0, Math.round(L.t + s - sNow()));
   legend(L, cds[cds.length - 2], `· candle closes in ${left >= 3600 ? Math.floor(left / 3600) + 'h ' + Math.floor(left % 3600 / 60) + 'm' : mmss(left)}`);
 }
 
@@ -2045,9 +2073,10 @@ function quoteFrom(asks, bids, lt){
   let p = a != null && bb != null ? (a + bb) / 2 : null, how = 'mid';
   if ((p == null || a - bb > .1 + 1e-9) && lt > 0) { p = lt; how = 'last'; }
   const d = a != null ? asks.filter(l => l[0] <= a + .0101).reduce((t, l) => t + l[0] * l[1], 0) : null;
-  return {p, a, b: bb, d, how};
+  const db = bb != null ? bids.filter(l => l[0] >= bb - .0101).reduce((t, l) => t + l[0] * l[1], 0) : null;
+  return {p, a, b: bb, d, db, how, asks: [...asks].sort((x, y) => x[0] - y[0]).slice(0, 40), bids: [...bids].sort((x, y) => y[0] - x[0]).slice(0, 40)};
 }
-const pairQuote = (u, d) => (u.p > 0 && d.p > 0) ? {up: u.p, dn: d.p, aUp: u.a, aDn: d.a, bUp: u.b, bDn: d.b, dUp: u.d, dDn: d.d, how: u.how === 'last' || d.how === 'last' ? 'last' : 'mid'} : null;
+const pairQuote = (u, d) => (u.p > 0 && d.p > 0) ? {up: u.p, dn: d.p, aUp: u.a, aDn: d.a, bUp: u.b, bDn: d.b, dUp: u.d, dDn: d.d, dbUp: u.db, dbDn: d.db, lv: {Up: {asks: u.asks, bids: u.bids}, Down: {asks: d.asks, bids: d.bids}}, how: u.how === 'last' || d.how === 'last' ? 'last' : 'mid'} : null;
 
 async function book(){
   try {
@@ -2163,14 +2192,17 @@ function drawOdds(){
 }
 function accept(v, from){
   src = from; last = v; status = 'live'; lastOk = Date.now();
-  const t = Date.now() / 1000;
+  const t = sNow();
   hist = hist.filter(h => h.t > t - 40); hist.push({t, Up: v.up, Down: v.dn});
   oddsAdd(t, v.up);
   check(); snap();
 }
 
-async function tick(){
-  const now = Math.floor(Date.now() / 1000), start = now - now % W;
+let tickBusy = false, tickAt = 0;
+async function tickOnce(){
+  if (tickBusy) return; tickBusy = true; tickAt = Date.now();
+  try {
+  const now = Math.floor(sNow()), start = now - now % W;
   if (start !== cur) { cur = start; last = null; tok = null; alerted = {}; watch = {}; hist = []; lastFast = {}; ptb = null; curCid = null; $('#alert').classList.remove('show'); computePtb(); setTimeout(fetchOfficial, 1000); }
   try {
     if (!tok) await gamma();
@@ -2186,8 +2218,9 @@ async function tick(){
   } catch { status = 'error'; }
   btc().then(drawChart);
   render();
-  setTimeout(tick, 1500);
+  } finally { tickBusy = false; }
 }
+async function tick(){ try { await tickOnce(); } catch {} setTimeout(tick, 1500); }
 
 // numbers roll smoothly to their new value instead of jumping
 const rollCalm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -2238,7 +2271,7 @@ function render(){
   setSide('up', last && last.up, last && last.aUp, last && last.dUp, last && last.bUp); setSide('down', last && last.dn, last && last.aDn, last && last.dDn, last && last.bDn);
   $('#fill').style.width = last ? (last.up * 100) + '%' : '50%';
   $('#m1').style.left = (100 - thr) + '%'; $('#m2').style.left = thr + '%';
-  const left = cur + W - Date.now() / 1000;
+  const left = cur + W - sNow();
   const hold = last && Math.max(last.up, last.dn) >= thr / 100 && left > win * 60;
   const why = pausedWhy(), lead = last ? (last.up >= last.dn ? 'Up' : 'Down') : null;
   const gate = last && !why && Math.max(last.up, last.dn) >= thr / 100 && !hold ? gateWhy(lead) : null;
@@ -2259,7 +2292,7 @@ function render(){
 }
 
 function clock(){
-  const now = Date.now() / 1000, end = cur + W, left = Math.max(0, end - now);
+  const now = sNow(), end = cur + W, left = Math.max(0, end - now);
   $('#count').textContent = String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(Math.floor(left % 60)).padStart(2, '0');
   $('#range').textContent = cur ? `${fmtT(cur)} – ${fmtT(end)}` : '—';
   if (cur) $('#mkt').href = `https://polymarket.com/event/btc-updown-15m-${cur}`;
@@ -2309,7 +2342,7 @@ $('#autoPt').onchange = e => store.set('autoPt', e.target.checked);
 let headsDone = 0;
 setInterval(() => {
   const m = store.get('heads', 0); if (!m || !last || last.delayed || status !== 'live') return;
-  const left = cur + W - Date.now() / 1000;
+  const left = cur + W - sNow();
   if (headsDone === cur || left > m * 60 || left < m * 60 - 30) return;
   headsDone = cur;
   const lead = last.up >= last.dn ? 'Up' : 'Down', pr = Math.max(last.up, last.dn), d = $('#btcD').textContent;
@@ -2507,7 +2540,7 @@ const FGS = () => window.Capacitor && Capacitor.isNativePlatform && Capacitor.is
 let bgTimer = 0;
 const bgBody = () => {
   if (!last || status !== 'live') return 'Watching for alerts…';
-  const left = Math.max(0, Math.round(cur + W - Date.now() / 1000));
+  const left = Math.max(0, Math.round(cur + W - sNow()));
   return `Up ${(last.up * 100).toFixed(0)}% · Down ${(last.dn * 100).toFixed(0)}% · ${mmss(left)} left · alert at ${thr}%`;
 };
 async function setBg(on){
@@ -2557,6 +2590,24 @@ setInterval(() => {
   drawCandles();
 }, 1000);
 setInterval(clock, 500);
+async function syncClock(){
+  const xs = [];
+  for (let i = 0; i < 3; i++) {
+    try { const t0 = Date.now(), r = await net('https://api.exchange.coinbase.com/time', 6000), j = await r.json(), t1 = Date.now(), srv = +j.epoch * 1000;
+      if (srv > 1e12 && t1 - t0 < 4000) xs.push({off: srv - (t0 + t1) / 2, rtt: t1 - t0}); } catch {}
+    await sleep(250);
+  }
+  if (!xs.length) return;
+  xs.sort((a, b) => a.rtt - b.rtt); const off = xs[0].off;
+  clockOff = Math.abs(off) < 250 ? 0 : off; clockInfo = {off, rtt: xs[0].rtt, at: Date.now()};
+}
+setTimeout(syncClock, 2000); setInterval(syncClock, 10 * 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (!clockInfo || Date.now() - clockInfo.at > 60000)) syncClock(); });
+// background tabs: browsers slow page timers, but a worker's timer keeps a steady beat to wake polling and alerts
+(() => { try {
+  const wk = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000);'], {type: 'text/javascript'})));
+  wk.onmessage = () => { if (!document.hidden) return; if (Date.now() - tickAt > 3000) tickOnce(); try { clock(); } catch {} };
+} catch {} })();
 (() => { // shimmering placeholders instead of "--" while the first data arrives
   const SEL = '.side .pct, .side .mult, #count, #btcP, #ptbV, #estCard .stats b, #range, #volTxt';
   const empty = t => /^(--|--:--|—|Loading…|Volatility …)?$/.test(t.trim());
@@ -2764,29 +2815,72 @@ document.querySelectorAll('#stakeChips button').forEach(b => b.onclick = () => {
 $('#ptStake').addEventListener('input', chipSync); setTimeout(chipSync, 0);
 
 // value of an open position if sold now at the best bid, after the taker fee
-const markOf = t => { if (t.w !== cur || !last || last.delayed) return null; const bid = t.side === 'Up' ? last.bUp : last.bDn; return bid > 0 ? t.sh * (bid - feeOf(bid)) : 0; };
+// walk the asks: each price level fills until its size runs out, every level pays Polymarket's fee
+function walkBuy(side, stake, maxPx){
+  if (!last || last.delayed) return null;
+  const L = last.lv && last.lv[side], best = side === 'Up' ? last.aUp : last.aDn;
+  if (!L || !L.asks || !L.asks.length) return best > 0 && best < 1 && !(maxPx && best > maxPx + 1e-9) ? {sh: stake / costOf(best), spent: stake, px: best, top: best, levels: 1, partial: false} : null;
+  let left = stake, sh = 0, pxs = 0, n = 0;
+  for (const [px, size] of L.asks) {
+    if (maxPx && px > maxPx + 1e-9) break;
+    const c = costOf(px), use = Math.min(left, size * c); if (use <= 0) continue;
+    const q = use / c; sh += q; pxs += q * px; left -= use; n++;
+    if (left <= 1e-6) break;
+  }
+  return sh > 0 ? {sh, spent: stake - Math.max(0, left), px: pxs / sh, top: L.asks[0][0], levels: n, partial: left > .005} : null;
+}
+// walk the bids for a sale; fee comes off each level's proceeds
+function walkSell(side, sh){
+  if (!last || last.delayed) return null;
+  const L = last.lv && last.lv[side], best = side === 'Up' ? last.bUp : last.bDn;
+  if (!L || !L.bids || !L.bids.length) return best > 0 ? sh * (best - feeOf(best)) : 0;
+  let left = sh, v = 0, worst = 0;
+  for (const [px, size] of L.bids) { const q = Math.min(left, size); v += q * (px - feeOf(px)); left -= q; worst = px; if (left <= 1e-9) break; }
+  return v; // shares beyond the visible bids are valued at nothing
+}
+const markOf = t => t.w !== cur ? null : walkSell(t.side, t.sh);
 const pnlOf = t => t.res ? t.out - t.stake : t.closed ? t.out - t.stake : null;
 function balance(){ let b = pt.start; for (const t of window.paperTrades) { b -= t.stake; if (t.res || t.closed) b += t.out; } return b; }
 
 window.paperBuy = (side, auto) => buy(side, auto);
-function buy(side, auto, lim){
+let pendingBuys = 0;
+function buy(side, auto, lim, order){
   const ask = side === 'Up' ? last && last.aUp : last && last.aDn, left = cur + W - nowS();
   if (!last || last.delayed || !(ask > 0 && ask < 1)) { flashMsg('No live ask price right now, so the paper order can’t fill.'); return; }
   if (left < 3) { flashMsg('This window is closing.'); return; }
-  const stake = stakeOf(); if (stake > balance() + 1e-9) { flashMsg('Not enough paper balance. Reset it in History.'); return; }
+  const stake = stakeOf(); if (stake > balance() - pendingBuys + 1e-9) { flashMsg('Not enough paper balance. Reset it in History.'); return; }
   store.set('ptStake', stake);
-  const c = costOf(ask), ai = window.aiLatest ? window.aiLatest() : null;
-  window.paperTrades.push({id: Date.now().toString(36), w: cur, side, ask, c, stake, sh: stake / c, t: nowS(), left: Math.round(left),
-    ai: ai ? ai.call : null, res: null, closed: false, out: 0, auto: !!auto, lim: lim || null,
-    tp: +store.get('tpPx', 0) / 100 || null, sl: +store.get('slPx', 0) / 100 || null});
-  save(); flashMsg(`Paper bought ${side}: ${money(stake)} at ${cents(ask)} (${(stake / c).toFixed(2)} shares, pays ${money(stake / c)} if ${side} wins).`);
+  const w = cur, ai = window.aiLatest ? window.aiLatest() : null;
+  pendingBuys += stake; flashMsg(`Sending paper order: ${side} ${money(stake)}…`);
+  // a real order takes a moment to reach Polymarket; the book can move in the meantime
+  setTimeout(() => {
+    pendingBuys -= stake;
+    const left2 = cur + W - nowS();
+    if (cur !== w || left2 < 1) { flashMsg('Paper order missed: the window closed before it filled.'); return; }
+    const f = walkBuy(side, stake, lim);
+    if (!f) {
+      if (order) { pt.orders.push(order); save(); flashMsg(`Limit order still waiting: the ask moved above ${cents(lim)} before it filled.`); }
+      else flashMsg('Paper order missed: no asks left to buy from.');
+      return;
+    }
+    window.paperTrades.push({id: Date.now().toString(36), w, side, ask: f.px, top: f.top, c: f.spent / f.sh, stake: f.spent, sh: f.sh, t: nowS(), left: Math.round(left2),
+      ai: ai ? ai.call : null, res: null, closed: false, out: 0, auto: !!auto, lim: lim || null, lv: f.levels,
+      tp: +store.get('tpPx', 0) / 100 || null, sl: +store.get('slPx', 0) / 100 || null});
+    save();
+    flashMsg(`Paper bought ${side}: ${money(f.spent)} at ${f.levels > 1 ? 'avg ' : ''}${cents(f.px)}${f.levels > 1 ? ` over ${f.levels} price levels` : ''}${f.partial ? ' (that’s all that was on offer)' : ''} · pays ${money(f.sh)} if ${side} wins.`);
+  }, 1000 + Math.random() * 1000);
 }
 function sell(id, why){
-  const t = window.paperTrades.find(x => x.id === id); if (!t || t.res || t.closed) return;
-  const v = markOf(t); if (v == null) { flashMsg('No bid to sell into right now.'); return; }
-  t.closed = true; t.out = v; t.closeAt = nowS(); t.why = why || null; save();
-  const msg = `${why ? why + ': p' : 'P'}aper sold ${t.side} for ${money(v)} (${signed(v - t.stake)}).`;
-  flashMsg(msg); if (why) announce(msg, '', v < t.stake);
+  const t = window.paperTrades.find(x => x.id === id); if (!t || t.res || t.closed || t.selling) return;
+  if (markOf(t) == null) { flashMsg('No bid to sell into right now.'); return; }
+  t.selling = true; flashMsg(`Sending paper sell: ${t.side}…`);
+  setTimeout(() => {
+    t.selling = false; if (t.res || t.closed) return;
+    const v = markOf(t); if (v == null) { flashMsg('Paper sell missed: no live bids.'); return; }
+    t.closed = true; t.out = v; t.closeAt = nowS(); t.why = why || null; save();
+    const msg = `${why ? why + ': p' : 'P'}aper sold ${t.side} for ${money(v)} (${signed(v - t.stake)}).`;
+    flashMsg(msg); if (why) announce(msg, '', v < t.stake);
+  }, 1000 + Math.random() * 1000);
 }
 // pending limit orders, and take-profit / stop-loss on open trades
 pt.orders = Array.isArray(pt.orders) ? pt.orders : [];
@@ -2797,8 +2891,8 @@ function runOrders(){
     const ask = last && !last.delayed ? (o.side === 'Up' ? last.aUp : last.aDn) : 0;
     if (ask > 0 && ask <= o.lim) {
       pt.orders.splice(pt.orders.indexOf(o), 1); ch = true;
-      const keep = $('#ptStake').value; $('#ptStake').value = o.stake; buy(o.side, false, o.lim); $('#ptStake').value = keep;
-      announce(`Limit order filled: ${o.side} at ${cents(ask)}`, '', o.side === 'Down');
+      const keep = $('#ptStake').value; $('#ptStake').value = o.stake; buy(o.side, false, o.lim, o); $('#ptStake').value = keep;
+      announce(`Limit price reached: buying ${o.side} at ${cents(ask)} or less`, '', o.side === 'Down');
     }
   }
   for (const t of window.paperTrades) {
@@ -2871,7 +2965,7 @@ function ptRender(){
   $('#ptsWinL').textContent = held.length ? `Won ${won} of ${held.length} held to the close` : 'Won';
   const staked = done.reduce((a, t) => a + t.stake, 0);
   $('#ptsNote').textContent = done.length ? `${done.length} trade${done.length > 1 ? 's' : ''} · ${money(staked)} staked · ${(net / staked * 100).toFixed(1)}% return after fees`
-    : 'Practice with pretend money at real prices. Trades fill at the best ask plus Polymarket’s taker fee and settle on the real result.';
+    : 'Practice with pretend money at real prices. Orders fill 1–2 seconds after you tap, against Polymarket’s real order book (a big stake walks up through the price levels), pay the taker fee on every level, and settle on the real result. Sells hit the bids the same way.';
   { const pls = done.map(pnlOf), wins = pls.filter(v => v > 0), losses = pls.filter(v => v <= 0);
     let best = 0, run = 0; for (const t of [...done].sort((a, b) => a.t - b.t)) { if (pnlOf(t) > 0) { run++; best = Math.max(best, run); } else run = 0; }
     const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
