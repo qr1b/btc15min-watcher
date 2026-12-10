@@ -459,22 +459,6 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
 #mini .mc{color:var(--mute);font-weight:600;padding-left:12px;border-left:1px solid var(--line)}
 @media (prefers-reduced-motion:reduce){#mini{transition:none}}
 
-/* countdown ring */
-.clock{align-items:center}
-.ring{position:relative;width:104px;height:104px;flex:none;text-align:center}
-.ring svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
-.ring circle{fill:none;stroke-width:6}
-.ring .trk{stroke:var(--track)}
-.ring .arc{stroke:url(#rg);stroke-linecap:round;transition:stroke-dashoffset .5s linear,stroke .3s;filter:drop-shadow(0 0 4px rgba(247,147,26,.35))}
-.ring .rin{position:absolute;inset:0;display:grid;place-content:center;gap:0}
-.ring .rin b{font-size:25px!important;line-height:1;letter-spacing:-.02em}
-.ring .rin .lbl{font-size:11px;margin-top:2px}
-.ring.late .arc{stroke:var(--down);filter:drop-shadow(0 0 6px color-mix(in srgb,var(--down) 70%,transparent));animation:ringPulse 1s ease-in-out infinite}
-.ring.late .rin b{color:var(--down)}
-@keyframes ringPulse{50%{stroke-width:8}}
-.hero .prog{display:none}
-@media (max-width:360px){.ring{width:92px;height:92px}.ring .rin b{font-size:22px!important}}
-@media (prefers-reduced-motion:reduce){.ring .arc{transition:none}.ring.late .arc{animation:none}}
 /* loading shimmer */
 .skel{color:transparent!important;border-radius:8px;min-width:3.2em;display:inline-block;
   background:linear-gradient(100deg,var(--inner) 30%,color-mix(in srgb,var(--ink) 12%,transparent) 50%,var(--inner) 70%) 0 0/300% 100%;animation:shim 1.3s linear infinite}
@@ -524,7 +508,7 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
     <section class="card hero">
       <div class="clock">
         <div><span class="lbl">This window</span><span id="range">—</span></div>
-        <div class="cd ring" id="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#7d80ff"/></linearGradient></defs><circle class="trk" cx="50" cy="50" r="44"/><circle class="arc" id="ringArc" cx="50" cy="50" r="44"/></svg><div class="rin"><b id="count">--:--</b><span class="lbl">left</span></div></div>
+        <div class="cd"><span class="lbl">Closes in</span><b id="count">--:--</b></div>
       </div>
       <div class="prog"><div id="prog"></div></div>
       <div class="sides">
@@ -2280,9 +2264,6 @@ function clock(){
   $('#range').textContent = cur ? `${fmtT(cur)} – ${fmtT(end)}` : '—';
   if (cur) $('#mkt').href = `https://polymarket.com/event/btc-updown-15m-${cur}`;
   $('#prog').style.width = cur ? Math.min(100, (now - cur) / W * 100) + '%' : '0';
-  { const frac = cur ? Math.max(0, Math.min(1, (cur + W - now) / W)) : 1, C = 2 * Math.PI * 44;
-    const arc = $('#ringArc'); arc.style.strokeDasharray = C; arc.style.strokeDashoffset = C * (1 - frac);
-    $('#ring').classList.toggle('late', !!cur && cur + W - now <= 60 && cur + W - now > 0); }
 }
 
 $('#thr').value = thr; $('#thrVal').textContent = thr + '%';
