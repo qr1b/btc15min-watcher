@@ -300,6 +300,32 @@ li.nodata{display:none!important}
 #p-history section.card>.note.full:last-child,#stratCard>.hint.full{display:block}
 .side .pay{min-height:0}#aiCall.empty{display:none}
 .tfbar button{padding:6px 9px}#enable{flex-basis:100%}
+/* ---- wide screens: two columns ---- */
+@media (min-width:1000px){
+  main{max-width:1240px}
+  #p-live{grid-template-columns:minmax(0,430px) minmax(0,1fr);align-items:start}
+  #p-live>*{grid-column:1}
+  #p-live>#btcCard{grid-column:2;grid-row:1/span 8;position:sticky;top:16px}
+  #btcCard .chartbox{height:min(560px,calc(100vh - 330px))}
+  #p-settings,#p-history{display:block;columns:2;column-gap:14px}
+  #p-settings>*,#p-history>*{break-inside:avoid;margin-bottom:14px}
+  #histNav{column-span:all}
+  .tabs{max-width:560px}
+}
+/* ---- price alert ---- */
+.pxrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.pxrow select,.pxrow input{font:inherit;font-size:15px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:7px 8px}
+.pxrow input{width:120px}
+/* ---- welcome ---- */
+#welcome{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:20px;background:rgba(7,10,24,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#welcome[hidden]{display:none}
+#welcome .box{max-width:400px;width:100%;background:var(--glass-solid);color:var(--ink);border-radius:22px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+#welcome .step{font-size:12px;font-weight:700;color:var(--accent);letter-spacing:.04em;text-transform:uppercase}
+#welcome h2{margin:6px 0 8px;font-size:22px;letter-spacing:-.02em}
+#welcome p{margin:0;color:var(--mute);line-height:1.5}
+#welcome .dots{display:flex;gap:6px;margin:18px 0}
+#welcome .dots i{width:8px;height:8px;border-radius:9px;background:var(--track)}#welcome .dots i.on{background:var(--accent);width:22px}
+#welcome .btns{display:flex;justify-content:space-between;align-items:center}
 .pttab{width:100%;border-collapse:collapse;font-size:13px}
 .pttab th{font-weight:500;color:var(--mute);text-align:left;padding:4px 4px;border-bottom:1px solid var(--line)}
 .pttab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -365,7 +391,7 @@ li.nodata{display:none!important}
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="btcCard">
       <div class="btc-h"><div><span class="status" id="btcSrc">Bitcoin · connecting…</span><b id="btcP">--</b></div><div id="btcD" class="status">Loading…</div></div>
       <div class="ptb"><span>Price to beat</span><b id="ptbV">--</b><span id="ptbS"></span></div>
       <div class="streak" id="streak" aria-label="Recent window results"></div>
@@ -487,6 +513,12 @@ li.nodata{display:none!important}
         <div class="row"><label for="cross">Price-to-beat cross</label><input type="range" id="cross" min="0" max="10" step="1"><b id="crossVal">Off</b></div>
         <div class="hint">Warns when Bitcoin crosses the price to beat (the leader flips) in the last few minutes. Needs a $3 move past the line, so small wobbles don’t trigger it. 0 turns it off.</div>
       </div>
+      <div class="set">
+        <label for="pxV">Bitcoin price alert</label>
+        <div class="pxrow" style="margin-top:8px"><select id="pxDir" aria-label="Direction"><option value="above">Goes above</option><option value="below">Goes below</option></select>
+          <input type="number" id="pxV" inputmode="decimal" placeholder="$ price" aria-label="Price"><button class="ghost" id="pxSet">Set</button></div>
+        <div class="hint" id="pxHint">Alerts once when Bitcoin reaches a price you choose, then switches itself off.</div>
+      </div>
     </section>
 
     <section class="card controls">
@@ -604,6 +636,7 @@ li.nodata{display:none!important}
   </div>
 
   <div class="panel guide" id="p-guide" hidden>
+    <button class="ghost" onclick="showWelcome()" style="justify-self:start">Show the intro again</button>
     <section class="card">
       <p class="lead">This app watches Polymarket’s Bitcoin Up or Down market for each 15-minute window and alerts you when one side reaches your chosen chance. Keep the tab open for alerts to work. Tap a section to open it.</p>
     </section>
@@ -1603,6 +1636,20 @@ function drawRisk(){
 }
 
 const PTB_LABEL = {official: 'official', chainlink: 'from Chainlink', 'coinbase-live': 'estimated', 'coinbase-candle': 'estimated'};
+// one-shot alert at a Bitcoin price the user picks
+let pxA = store.get('pxA', null);
+function pxShow(){
+  const h = $('#pxHint'); if (!h) return;
+  h.textContent = pxA ? `Set: alert when Bitcoin goes ${pxA.dir} $${pxA.v.toLocaleString()}. Tap Clear to remove it.` : 'Alerts once when Bitcoin reaches a price you choose, then switches itself off.';
+  $('#pxSet').textContent = pxA ? 'Clear' : 'Set';
+}
+function pxCheck(P){
+  if (!pxA) return;
+  if (pxA.dir === 'above' ? P >= pxA.v : P <= pxA.v) {
+    const a = pxA; pxA = null; store.set('pxA', null); pxShow();
+    announce(`Bitcoin is ${a.dir} $${a.v.toLocaleString()}: now $${P.toLocaleString(undefined, {maximumFractionDigits: 0})}`, 'fast', a.dir === 'below');
+  }
+}
 // alert when Bitcoin crosses the price to beat late in the window
 let crossSide = null, crossW = 0, crossAt = 0, crossMin = store.get('cross', 0);
 function crossCheck(d, left){
@@ -1620,6 +1667,7 @@ function drawChart(){
   computePtb();
   drawRisk();
   const P = settleNow(), e = $('#btcD'), lost = btcLost();
+  if (P != null) pxCheck(P);
   if (P != null) $('#btcP').textContent = '$' + P.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const b = basisVal(), bs = basisSrc();
   $('#btcSrc').textContent = clLive() ? 'Bitcoin · Chainlink (settlement feed)' : bs === 'none' ? 'Bitcoin · Coinbase' : `Bitcoin · Coinbase ${b >= 0 ? '+' : '−'}$${Math.abs(b).toFixed(2)} to match settlement`;
@@ -2136,6 +2184,12 @@ $('#fast').value = fast; $('#fastVal').textContent = fastTxt();
 $('#fast').oninput = e => { fast = +e.target.value; store.set('fast', fast); $('#fastVal').textContent = fastTxt(); };
 { const t = v => v ? `Last ${v} min` : 'Off', el = $('#cross'); el.value = store.get('cross', 0); $('#crossVal').textContent = t(+el.value);
   el.oninput = e => { crossMin = +e.target.value; store.set('cross', crossMin); $('#crossVal').textContent = t(+e.target.value); }; }
+$('#pxSet').onclick = () => {
+  if (pxA) { pxA = null; store.set('pxA', null); pxShow(); return; }
+  const v = +$('#pxV').value; if (!(v > 1000)) { $('#pxHint').textContent = 'Type a Bitcoin price first, for example 95000.'; return; }
+  pxA = {dir: $('#pxDir').value, v}; store.set('pxA', pxA); pxShow();
+};
+pxShow();
 $('#autoPt').checked = store.get('autoPt', false);
 $('#autoPt').onchange = e => store.set('autoPt', e.target.checked);
 { const t = v => v ? `${v} min left` : 'Off', el = $('#heads'); el.value = store.get('heads', 0); $('#headsVal').textContent = t(+el.value);
@@ -2196,6 +2250,7 @@ const TABS = ['live', 'settings', 'history', 'guide'];
   const A = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App;
   if (!A || !A.addListener) return;
   try { A.addListener('backButton', () => {
+    if (!$('#welcome').hidden) { $('#welcome').hidden = true; localStorage.setItem('welcomed', '1'); return; }
     if ($('#alert').classList.contains('show')) { $('#alert').classList.remove('show'); return; }
     if (store.get('tab', 'live') !== 'live') { tab('live'); window.scrollTo({top: 0}); return; }
     A.minimizeApp();
@@ -2246,7 +2301,7 @@ $('#bkBox').addEventListener('input', () => { const b = $('#bkBox'); if (b.value
     const sum = document.createElement('span'); sum.className = 'sum'; h.appendChild(sum);
     const upd = () => {
       const on = [...c.querySelectorAll('input[type=checkbox]')].filter(x => x.checked && !x.closest('label[hidden]')).length
-        + [...c.querySelectorAll('input[type=range]')].filter(x => +x.value > 0).length;
+        + [...c.querySelectorAll('input[type=range]')].filter(x => +x.value > 0).length + (c.querySelector('#pxSet') && store.get('pxA', null) ? 1 : 0);
       const th = c.querySelector('#themeSeg [aria-pressed=true]');
       sum.textContent = th ? 'Theme: ' + th.textContent : c.querySelector('input') ? (on ? `${on} on` : 'All off') : '';
     };
@@ -2660,6 +2715,32 @@ setInterval(ptRender, 1000); ptRender();
     } catch {}
   }
   setTimeout(check, 4000); setInterval(check, 6 * 3600e3);
+})();
+</script>
+<div id="welcome" hidden role="dialog" aria-modal="true" aria-labelledby="wcT"><div class="box">
+  <div class="step" id="wcS"></div><h2 id="wcT"></h2><p id="wcP"></p>
+  <div class="dots" id="wcD"><i></i><i></i><i></i></div>
+  <div class="btns"><button class="ghost" id="wcSkip">Skip</button><button class="main" id="wcNext">Next</button></div>
+</div></div>
+<script>
+(() => {
+  const steps = [
+    ['Watch', 'Every 15 minutes, a new race', 'Polymarket asks: will Bitcoin end this 15-minute window above or below its starting price? The Live tab shows the odds for Up and Down, the countdown, and how far Bitcoin is from the line.'],
+    ['Get alerted', 'Pick your number, then relax', 'In Alerts, choose the chance you care about (for example 90%) and tap “Turn on alerts”. The app beeps, vibrates and notifies you when Up or Down gets there.'],
+    ['Practice', 'Try it with pretend money first', 'Paper trade buys at real prices with fake dollars. The History tab shows how you, your alerts and the AI would really have done, so you can test ideas before risking anything.']];
+  let k = 0;
+  const el = document.getElementById('welcome'), show = () => {
+    const [a, b, c] = steps[k];
+    document.getElementById('wcS').textContent = `${a} · ${k + 1} of 3`; document.getElementById('wcT').textContent = b; document.getElementById('wcP').textContent = c;
+    document.querySelectorAll('#wcD i').forEach((d, i) => d.classList.toggle('on', i === k));
+    document.getElementById('wcNext').textContent = k === 2 ? 'Start watching' : 'Next';
+  };
+  const done = () => { el.hidden = true; localStorage.setItem('welcomed', '1'); };
+  document.getElementById('wcNext').onclick = () => { if (k === 2) return done(); k++; show(); };
+  document.getElementById('wcSkip').onclick = done;
+  window.showWelcome = () => { k = 0; show(); el.hidden = false; document.getElementById('wcNext').focus(); };
+  const used = ['wlog', 'recs', 'paper'].some(x => { try { return (JSON.parse(localStorage.getItem(x)) || []).length || (JSON.parse(localStorage.getItem(x)) || {}).trades; } catch { return false; } });
+  if (!localStorage.getItem('welcomed')) { if (used) localStorage.setItem('welcomed', '1'); else window.showWelcome(); }
 })();
 </script>
 </body>
