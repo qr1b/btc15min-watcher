@@ -37,6 +37,12 @@
         <service android:name="io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService" android:foregroundServiceType="specialUse" android:exported="false">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Live price alerts the user turned on" />
         </service>
+        <receiver android:name=".OddsWidget" android:exported="false" android:label="BTC 15m odds">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_odds_info" />
+        </receiver>
     </application>
 
     <!-- Permissions -->

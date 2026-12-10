@@ -2451,6 +2451,17 @@ setInterval(() => {
   drawCandles();
 }, 1000);
 setInterval(clock, 500);
+// home-screen widget: hand it the live numbers (Android only)
+let widgetSent = '', widgetAt = 0;
+setInterval(() => {
+  const Wd = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Widget;
+  if (!Wd || !last || last.delayed) return;
+  const line = `BTC ${$('#btcP').textContent} · ${$('#btcD').textContent}`.replace(/\.\d\d\b/g, '').replace(/\s+/g, ' ').trim();
+  const key = `${cur}|${last.up.toFixed(3)}|${line}`;
+  if (key === widgetSent && Date.now() - widgetAt < 10000) return;
+  widgetSent = key; widgetAt = Date.now();
+  Wd.update({up: +last.up.toFixed(4), ends: cur + W, line}).catch(() => {});
+}, 3000);
 tick();
 </script>
 <script>/* @anthropic-ai/sdk 1.12.0, bundled for the browser */

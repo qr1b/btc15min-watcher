@@ -4,4 +4,5 @@
     <string name="title_activity_main">BTC 15m Watcher</string>
     <string name="package_name">com.qr1b.btcwatcher</string>
     <string name="custom_url_scheme">com.qr1b.btcwatcher</string>
+    <string name="widget_desc">Live Up and Down odds for Polymarket’s Bitcoin 15-minute market</string>
 </resources>
