@@ -326,6 +326,15 @@ li.nodata{display:none!important}
 #welcome .dots{display:flex;gap:6px;margin:18px 0}
 #welcome .dots i{width:8px;height:8px;border-radius:9px;background:var(--track)}#welcome .dots i.on{background:var(--accent);width:22px}
 #welcome .btns{display:flex;justify-content:space-between;align-items:center}
+#ptMore summary{font-size:13px;color:var(--mute);cursor:pointer;font-weight:600}
+#ptMore .orow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:14px}
+#ptMore select,#ptMore input{font:inherit;font-size:15px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px}
+#ptMore input{width:64px}
+#ptMore .hint{margin-top:6px}
+.ptpos div.wait{background:transparent;border:1px dashed var(--edge)}
+.ptk{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+.ptk div{background:var(--inner);border-radius:12px;padding:8px 10px;min-width:0}
+.ptk b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ptk span{font-size:11px;color:var(--mute)}
 .pttab{width:100%;border-collapse:collapse;font-size:13px}
 .pttab th{font-weight:500;color:var(--mute);text-align:left;padding:4px 4px;border-bottom:1px solid var(--line)}
 .pttab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -386,6 +395,14 @@ li.nodata{display:none!important}
           <button class="pbuy up" id="ptUp">Buy Up<small id="ptUpS">--</small></button>
           <button class="pbuy dn" id="ptDn">Buy Down<small id="ptDnS">--</small></button>
         </div>
+        <details id="ptMore"><summary>Limit orders and auto-sell</summary>
+          <div class="orow">Buy <select id="loSide" aria-label="Side"><option>Up</option><option>Down</option></select> if it drops to
+            <input type="number" id="loPx" min="1" max="99" step="1" inputmode="numeric" aria-label="Limit price in cents">¢ <button class="ghost" id="loGo">Place</button></div>
+          <div class="hint">Fills at your stake if the ask reaches your price before this window ends, otherwise it’s cancelled.</div>
+          <div class="orow">Auto-sell new trades at <input type="number" id="tpPx" min="0" max="99" step="1" inputmode="numeric" aria-label="Take profit in cents">¢ profit target,
+            <input type="number" id="slPx" min="0" max="99" step="1" inputmode="numeric" aria-label="Stop loss in cents">¢ stop</div>
+          <div class="hint">Sells at the best bid when it reaches the target or falls to the stop. Leave empty to hold to the close.</div>
+        </details>
         <div class="ptpos" id="ptPos"></div>
         <div class="ptline"><span id="ptToday"></span><a id="mkt" target="_blank" rel="noopener">Trade for real on Polymarket ↗</a></div>
       </div>
@@ -583,7 +600,7 @@ li.nodata{display:none!important}
   <div class="panel" id="p-history" hidden>
     <div class="subnav" id="histNav" role="group" aria-label="History sections"><button data-g="paper">Paper</button><button data-g="alerts">Alerts</button><button data-g="analysis">Analysis</button></div>
     <section class="card" id="ptCard">
-      <div class="row"><h3>Paper trading</h3><button class="ghost" id="ptReset">Reset</button></div>
+      <div class="row"><h3>Paper trading</h3><span><button class="ghost" id="ptCsv">Copy CSV</button> <button class="ghost" id="ptReset">Reset</button></span></div>
       <div class="stats">
         <div><b id="ptsBal">--</b><span>Balance</span></div>
         <div><b id="ptsNet">--</b><span>Net profit</span></div>
@@ -591,6 +608,7 @@ li.nodata{display:none!important}
       </div>
       <div class="note" id="ptsNote">Practice with pretend money at real prices. Trades fill at the best ask plus Polymarket’s taker fee and settle on the real result.</div>
       <div id="ptCurve"></div>
+      <div class="ptk" id="ptK"></div>
       <div class="cmp" id="ptCmp"></div>
       <div class="row" style="margin-top:12px;justify-content:flex-start;gap:8px"><span class="hint">Starting balance $</span><input type="number" id="ptStart" min="10" step="10" style="width:90px;font:inherit;font-size:16px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px" aria-label="Starting paper balance"></div>
       <div class="ptscroll"><table class="pttab"><thead><tr><th>Window</th><th>Trade</th><th class="n">Result</th></tr></thead><tbody id="ptRows"></tbody></table></div>
@@ -2591,7 +2609,7 @@ const pnlOf = t => t.res ? t.out - t.stake : t.closed ? t.out - t.stake : null;
 function balance(){ let b = pt.start; for (const t of window.paperTrades) { b -= t.stake; if (t.res || t.closed) b += t.out; } return b; }
 
 window.paperBuy = (side, auto) => buy(side, auto);
-function buy(side, auto){
+function buy(side, auto, lim){
   const ask = side === 'Up' ? last && last.aUp : last && last.aDn, left = cur + W - nowS();
   if (!last || last.delayed || !(ask > 0 && ask < 1)) { flashMsg('No live ask price right now, so the paper order can’t fill.'); return; }
   if (left < 3) { flashMsg('This window is closing.'); return; }
@@ -2599,13 +2617,37 @@ function buy(side, auto){
   store.set('ptStake', stake);
   const c = costOf(ask), ai = window.aiLatest ? window.aiLatest() : null;
   window.paperTrades.push({id: Date.now().toString(36), w: cur, side, ask, c, stake, sh: stake / c, t: nowS(), left: Math.round(left),
-    ai: ai ? ai.call : null, res: null, closed: false, out: 0, auto: !!auto});
+    ai: ai ? ai.call : null, res: null, closed: false, out: 0, auto: !!auto, lim: lim || null,
+    tp: +store.get('tpPx', 0) / 100 || null, sl: +store.get('slPx', 0) / 100 || null});
   save(); flashMsg(`Paper bought ${side}: ${money(stake)} at ${cents(ask)} (${(stake / c).toFixed(2)} shares, pays ${money(stake / c)} if ${side} wins).`);
 }
-function sell(id){
+function sell(id, why){
   const t = window.paperTrades.find(x => x.id === id); if (!t || t.res || t.closed) return;
   const v = markOf(t); if (v == null) { flashMsg('No bid to sell into right now.'); return; }
-  t.closed = true; t.out = v; t.closeAt = nowS(); save(); flashMsg(`Paper sold ${t.side} for ${money(v)} (${signed(v - t.stake)}).`);
+  t.closed = true; t.out = v; t.closeAt = nowS(); t.why = why || null; save();
+  const msg = `${why ? why + ': p' : 'P'}aper sold ${t.side} for ${money(v)} (${signed(v - t.stake)}).`;
+  flashMsg(msg); if (why) announce(msg, '', v < t.stake);
+}
+// pending limit orders, and take-profit / stop-loss on open trades
+pt.orders = Array.isArray(pt.orders) ? pt.orders : [];
+function runOrders(){
+  let ch = false;
+  for (const o of [...pt.orders]) {
+    if (o.w !== cur) { pt.orders.splice(pt.orders.indexOf(o), 1); ch = true; flashMsg(`Limit order for ${o.side} at ${cents(o.lim)} expired unfilled.`); continue; }
+    const ask = last && !last.delayed ? (o.side === 'Up' ? last.aUp : last.aDn) : 0;
+    if (ask > 0 && ask <= o.lim) {
+      pt.orders.splice(pt.orders.indexOf(o), 1); ch = true;
+      const keep = $('#ptStake').value; $('#ptStake').value = o.stake; buy(o.side, false, o.lim); $('#ptStake').value = keep;
+      announce(`Limit order filled: ${o.side} at ${cents(ask)}`, '', o.side === 'Down');
+    }
+  }
+  for (const t of window.paperTrades) {
+    if (t.w !== cur || t.res || t.closed || !(t.tp || t.sl) || !last || last.delayed) continue;
+    const bid = t.side === 'Up' ? last.bUp : last.bDn; if (!(bid > 0)) continue;
+    if (t.tp && bid >= t.tp) sell(t.id, 'Profit target hit');
+    else if (t.sl && bid <= t.sl) sell(t.id, 'Stop hit');
+  }
+  if (ch) save();
 }
 let msgT = 0;
 function flashMsg(m){ const e = $('#ptToday'); e.textContent = m; e.style.color = 'var(--ink)'; clearTimeout(msgT); msgT = setTimeout(() => { e.style.color = ''; ptRender(); }, 4000); }
@@ -2653,8 +2695,8 @@ function ptRender(){
   }
   // open positions this window
   const open = T.filter(t => t.w === cur && !t.res && !t.closed);
-  $('#ptPos').innerHTML = open.map(t => { const v = markOf(t), pl = v == null ? null : v - t.stake;
-    return `<div><span><b class="${t.side === 'Up' ? 'up' : 'dn'}">${t.side}</b> ${money(t.stake)} at ${cents(t.ask)} · pays ${money(t.sh)} · now ${v == null ? '--' : `<span class="${pl >= 0 ? 'pt-up' : 'pt-dn'}">${signed(pl)}</span>`}</span><button class="ghost" data-sell="${t.id}">Sell</button></div>`; }).join('');
+  $('#ptPos').innerHTML = pt.orders.filter(o => o.w === cur).map(o => `<div class="wait"><span>Waiting: buy <b class="${o.side === 'Up' ? 'up' : 'dn'}">${o.side}</b> ${money(o.stake)} at ${cents(o.lim)} or less</span><button class="ghost" data-cancel="${o.id}">Cancel</button></div>`).join('') + open.map(t => { const v = markOf(t), pl = v == null ? null : v - t.stake;
+    return `<div><span><b class="${t.side === 'Up' ? 'up' : 'dn'}">${t.side}</b> ${money(t.stake)} at ${cents(t.ask)} · pays ${money(t.sh)}${t.tp || t.sl ? ` · auto-sell ${t.tp ? '≥' + cents(t.tp) : ''}${t.tp && t.sl ? ' / ' : ''}${t.sl ? '≤' + cents(t.sl) : ''}` : ''} · now ${v == null ? '--' : `<span class="${pl >= 0 ? 'pt-up' : 'pt-dn'}">${signed(pl)}</span>`}</span><button class="ghost" data-sell="${t.id}">Sell</button></div>`; }).join('');
   // balance line
   const day = new Date(); day.setHours(0, 0, 0, 0);
   const today = T.filter(t => (t.res || t.closed) && t.t >= day / 1000).reduce((a, t) => a + pnlOf(t), 0), pend = T.filter(t => !t.res && !t.closed && t.w !== cur).length;
@@ -2670,10 +2712,17 @@ function ptRender(){
   const staked = done.reduce((a, t) => a + t.stake, 0);
   $('#ptsNote').textContent = done.length ? `${done.length} trade${done.length > 1 ? 's' : ''} · ${money(staked)} staked · ${(net / staked * 100).toFixed(1)}% return after fees`
     : 'Practice with pretend money at real prices. Trades fill at the best ask plus Polymarket’s taker fee and settle on the real result.';
+  { const pls = done.map(pnlOf), wins = pls.filter(v => v > 0), losses = pls.filter(v => v <= 0);
+    let best = 0, run = 0; for (const t of [...done].sort((a, b) => a.t - b.t)) { if (pnlOf(t) > 0) { run++; best = Math.max(best, run); } else run = 0; }
+    const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+    $('#ptK').innerHTML = done.length >= 3 ? [[wins.length ? signed(avg(wins)) : '--', 'Average win'], [losses.length ? signed(avg(losses)) : '--', 'Average loss'],
+      [best ? `${best} in a row` : '--', 'Best streak'], [signed(Math.max(...pls)), 'Best trade'], [signed(Math.min(...pls)), 'Worst trade'],
+      [wins.length && losses.length ? (wins.reduce((a, b) => a + b, 0) / -losses.reduce((a, b) => a + b, 0) || 0).toFixed(2) : '--', 'Win/loss $ ratio']]
+      .map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('') : ''; }
   $('#ptCmp').innerHTML = compare().map(([n, k, v, txt]) => `<div><span>${n} · ${k}</span><b style="color:${v == null ? 'inherit' : v >= 0 ? 'var(--up)' : 'var(--down)'}">${txt || `${signed(v / k)} per $100`}</b></div>`).join('');
   $('#ptRows').innerHTML = T.slice(-100).reverse().map(t => { const pl = pnlOf(t);
-    const r = t.res ? (t.res === t.side ? 'Won ' : 'Lost ') + signed(pl) : t.closed ? 'Sold ' + signed(pl) : t.w === cur ? 'Open' : 'Settling';
-    return `<tr><td>${fmtT(t.w)}<br><span class="hint">${mmss(t.left)} left${t.auto ? ' · auto' : ''}${t.ai ? ' · AI: ' + t.ai : ''}</span></td><td><b class="${t.side === 'Up' ? 'pt-up' : 'pt-dn'}">${t.side}</b> at ${cents(t.ask)}<br><span class="hint">${money(t.stake)} stake</span></td><td class="n ${pl == null ? '' : pl >= 0 ? 'pt-up' : 'pt-dn'}">${String(r).replace(/^(Won|Lost|Sold|Open)\s+/, '$1<br>')}</td></tr>`; }).join('')
+    const r = t.res ? (t.res === t.side ? 'Won ' : 'Lost ') + signed(pl) : t.closed ? (t.why === 'Stop hit' ? 'Stopped ' : t.why ? 'Target ' : 'Sold ') + signed(pl) : t.w === cur ? 'Open' : 'Settling';
+    return `<tr><td>${fmtT(t.w)}<br><span class="hint">${mmss(t.left)} left${t.auto ? ' · auto' : ''}${t.lim ? ' · limit' : ''}${t.ai ? ' · AI: ' + t.ai : ''}</span></td><td><b class="${t.side === 'Up' ? 'pt-up' : 'pt-dn'}">${t.side}</b> at ${cents(t.ask)}<br><span class="hint">${money(t.stake)} stake</span></td><td class="n ${pl == null ? '' : pl >= 0 ? 'pt-up' : 'pt-dn'}">${String(r).replace(/^(Won|Lost|Sold|Open)\s+/, '$1<br>')}</td></tr>`; }).join('')
     || '<tr><td colspan="3" class="hint">No paper trades yet. Use the Paper buy buttons on the Live tab.</td></tr>';
 }
 
@@ -2682,9 +2731,28 @@ $('#ptStart').value = pt.start;
 $('#ptStake').oninput = ptRender;
 $('#ptStart').onchange = () => { const v = +$('#ptStart').value; if (v >= 10) { pt.start = v; save(); } };
 $('#ptUp').onclick = () => buy('Up'); $('#ptDn').onclick = () => buy('Down');
-$('#ptPos').onclick = e => { const b = e.target.closest('[data-sell]'); if (b) sell(b.dataset.sell); };
+$('#ptPos').onclick = e => { const b = e.target.closest('[data-sell]'); if (b) sell(b.dataset.sell);
+  const c = e.target.closest('[data-cancel]'); if (c) { pt.orders = pt.orders.filter(o => o.id !== c.dataset.cancel); save(); } };
+$('#loGo').onclick = () => {
+  const lim = +$('#loPx').value / 100, side = $('#loSide').value, stake = stakeOf();
+  if (!(lim > 0 && lim < 1)) { flashMsg('Type a limit price between 1¢ and 99¢.'); return; }
+  if (cur + W - nowS() < 5) { flashMsg('This window is closing.'); return; }
+  const ask = last && (side === 'Up' ? last.aUp : last.aDn);
+  if (ask > 0 && ask <= lim) { buy(side, false, lim); return; }
+  pt.orders.push({id: 'o' + Date.now().toString(36), w: cur, side, lim, stake}); save(); flashMsg(`Waiting to buy ${side} at ${cents(lim)} or less.`);
+};
+for (const id of ['tpPx', 'slPx']) { const el = $('#' + id); const v = store.get(id, 0); el.value = v || ''; el.onchange = () => store.set(id, Math.max(0, Math.min(99, +el.value || 0))); }
+$('#ptCsv').onclick = async () => {
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['date', 'window_start', 'side', 'price', 'stake', 'shares', 'result', 'profit', 'auto', 'ai_call']].concat(window.paperTrades.map(t => [
+    new Date(t.t * 1000).toISOString(), new Date(t.w * 1000).toISOString(), t.side, t.ask, t.stake, +t.sh.toFixed(4),
+    t.res ? (t.res === t.side ? 'won' : 'lost') : t.closed ? 'sold' : 'open', pnlOf(t) == null ? '' : +pnlOf(t).toFixed(2), t.auto ? 'yes' : '', t.ai || '']));
+  const csv = rows.map(r => r.map(q).join(',')).join('\n');
+  try { await navigator.clipboard.writeText(csv); flashMsg(`Copied ${window.paperTrades.length} trades as CSV. Paste into a spreadsheet.`); $('#ptCsv').textContent = 'Copied'; setTimeout(() => $('#ptCsv').textContent = 'Copy CSV', 2000); }
+  catch { $('#ptCsv').textContent = 'Copy blocked'; }
+};
 twoTap($('#ptReset'), 'Reset', () => { window.paperTrades.length = 0; save(); });
-setInterval(ptRender, 1000); ptRender();
+setInterval(() => { try { runOrders(); } catch {} ptRender(); }, 1000); ptRender();
 }
 </script>
 <div id="updBar" hidden><span id="updTxt"></span><a id="updLink" target="_blank" rel="noopener">Download</a><button id="updX" aria-label="Dismiss">×</button></div>
