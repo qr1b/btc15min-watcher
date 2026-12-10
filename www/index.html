@@ -335,6 +335,19 @@ li.nodata{display:none!important}
 .ptk{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
 .ptk div{background:var(--inner);border-radius:12px;padding:8px 10px;min-width:0}
 .ptk b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ptk span{font-size:11px;color:var(--mute)}
+/* ---- design pass 2 ---- */
+#estCard .stats{margin-top:12px}
+#frNote{font-size:13px}
+.grouplbl{font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mute);margin:6px 4px -6px}
+.card.fold{border-radius:0;box-shadow:none;padding-top:16px;padding-bottom:16px}
+.card.fold.first{border-top-left-radius:var(--r);border-top-right-radius:var(--r)}
+.card.fold.last{border-bottom-left-radius:var(--r);border-bottom-right-radius:var(--r)}
+.card.fold:not(.first){margin-top:-15px;border-top-color:var(--line)}
+.ptk{grid-template-columns:1fr 1fr;gap:0 18px;margin-top:12px}
+.ptk div{background:none;border-radius:0;padding:7px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:row-reverse;justify-content:space-between;align-items:baseline;gap:8px}
+.ptk b{font-size:14px}.ptk span{font-size:12.5px}
+.ptstart{margin-top:12px;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
+.guide .introbtn{margin-top:12px}
 .pttab{width:100%;border-collapse:collapse;font-size:13px}
 .pttab th{font-weight:500;color:var(--mute);text-align:left;padding:4px 4px;border-bottom:1px solid var(--line)}
 .pttab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -384,6 +397,17 @@ li.nodata{display:none!important}
       </div>
     </section>
 
+    <section class="card" id="estCard">
+      <div class="row"><h3>Will the leader hold?</h3><span class="hint">model estimate</span></div>
+      <div class="stats">
+        <div><b id="frRisk">--</b><span>Flip risk</span></div>
+        <div><b id="frWin">--</b><span id="frLbl">Est. win chance</span></div>
+        <div><b id="frEdge">--</b><span>Edge vs ask, pts</span></div>
+      </div>
+      <div class="note" id="frNote">Gathering Bitcoin data for the flip-risk estimate…</div>
+      <details class="src"><summary>About this data</summary><div class="note" id="btcNote"></div></details>
+    </section>
+
     <section class="card" id="tradeCard">
       <div class="row"><h3>Paper trade</h3><span class="hint" id="ptBal">Paper balance --</span></div>
       <div class="trade" style="margin-top:12px">
@@ -424,13 +448,6 @@ li.nodata{display:none!important}
         <div id="legend"></div>
         <button id="toLive" hidden>Back to live</button>
       </div>
-      <div class="stats">
-        <div><b id="frRisk">--</b><span>Flip risk</span></div>
-        <div><b id="frWin">--</b><span id="frLbl">Est. win chance</span></div>
-        <div><b id="frEdge">--</b><span>Edge vs ask, pts</span></div>
-      </div>
-      <div class="note" id="frNote">Gathering Bitcoin data for the flip-risk estimate…</div>
-      <details class="src"><summary>About this data</summary><div class="note" id="btcNote"></div></details>
     </section>
     <section class="card" id="aiCard">
       <div class="ai-top"><h3>AI chart analyst</h3><span class="hint" id="aiCost">Claude reads the chart and odds for this window</span></div>
@@ -439,7 +456,7 @@ li.nodata{display:none!important}
         <div style="text-align:right"><span class="lbl" id="aiProbL">Up chance</span><b id="aiProb" style="font-size:24px">--</b></div>
         <div style="text-align:right"><span class="lbl">Edge vs ask</span><b id="aiEdge" style="font-size:24px">--</b></div>
       </div>
-      <p class="ai-why" id="aiWhy">Press “Analyze now” for a read of this window: trend, momentum, how far price is from the price to beat, and whether the odds look worth it.</p>
+      <p class="ai-why" id="aiWhy">Tap “Analyze now” for Claude’s read of the chart and odds.</p>
       <div class="ai-chips" id="aiChips"></div>
       <div class="ai-row">
         <button class="main" id="aiGo">Analyze now</button>
@@ -610,8 +627,8 @@ li.nodata{display:none!important}
       <div id="ptCurve"></div>
       <div class="ptk" id="ptK"></div>
       <div class="cmp" id="ptCmp"></div>
-      <div class="row" style="margin-top:12px;justify-content:flex-start;gap:8px"><span class="hint">Starting balance $</span><input type="number" id="ptStart" min="10" step="10" style="width:90px;font:inherit;font-size:16px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px" aria-label="Starting paper balance"></div>
       <div class="ptscroll"><table class="pttab"><thead><tr><th>Window</th><th>Trade</th><th class="n">Result</th></tr></thead><tbody id="ptRows"></tbody></table></div>
+      <label class="ptstart">Starting balance $<input type="number" id="ptStart" min="10" step="10" style="width:90px;font:inherit;font-size:16px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px" aria-label="Starting paper balance"></label>
     </section>
     <section class="card">
       <div class="row"><h3>Hit rate</h3><button class="ghost" id="clear">Clear history</button></div>
@@ -654,16 +671,16 @@ li.nodata{display:none!important}
   </div>
 
   <div class="panel guide" id="p-guide" hidden>
-    <button class="ghost" onclick="showWelcome()" style="justify-self:start">Show the intro again</button>
     <section class="card">
       <p class="lead">This app watches Polymarket’s Bitcoin Up or Down market for each 15-minute window and alerts you when one side reaches your chosen chance. Keep the tab open for alerts to work. Tap a section to open it.</p>
+      <button class="ghost introbtn" onclick="showWelcome()">Show the 3-step intro</button>
     </section>
 
-    <section class="card"><details open>
+    <section class="card"><details>
       <summary>Live tab: odds</summary>
       <dl>
         <dt>Countdown</dt><dd>Each market covers 15 minutes, starting on the quarter hour. The bar fills as the window runs, and the app switches to the next market by itself.</dd>
-        <dt>Up and Down percentages</dt><dd>The market’s chance for each side, worked out the way Polymarket’s site does it: the midpoint between the best buy and sell offers, or the last traded price when those offers are more than 10¢ apart. Use “Open this market on Polymarket” to compare the same window. Up wins if Bitcoin ends the window at or above where it started.</dd>
+        <dt>Up and Down percentages</dt><dd>The market’s chance for each side, worked out the way Polymarket’s site does it: the midpoint between the best buy and sell offers, or the last traded price when those offers are more than 10¢ apart. Use “Trade for real on Polymarket” to compare the same window. Up wins if Bitcoin ends the window at or above where it started.</dd>
         <dt>Multiplier (×)</dt><dd>What a winning $1 pays, using the best ask (the price you would really pay) plus Polymarket’s taker fee, unless you turn fees off on the Alerts tab. 1.08× means $100 returns $108. The line under it shows the buy and sell prices and the fee per share.</dd>
         <dt>Available within 1¢</dt><dd>Dollars you can buy within 1¢ of the best ask. Amber means under $100, so a bigger bet would push the price against you.</dd>
         <dt>Volatility chip</dt><dd>Compares how much Bitcoin moved in the last 10 minutes with its usual 10-minute movement over the past 5 hours. Calm is under 0.7 times usual, Normal is up to 1.6 times, and Wild is above that. Leads flip far more often when it’s Wild.</dd>
@@ -675,7 +692,7 @@ li.nodata{display:none!important}
     </details></section>
 
     <section class="card"><details>
-      <summary>Live tab: Bitcoin card</summary>
+      <summary>Live tab: estimate and Bitcoin chart</summary>
       <dl>
         <dt>How these markets settle</dt><dd>Polymarket uses Chainlink’s BTC/USD price averaged over 60 seconds. The average over the minute before the window starts is the price to beat, and the average over the last minute decides the winner. Up wins if the closing average is at or above the price to beat.</dd>
         <dt>Price</dt><dd>The live Bitcoin price on the same footing as settlement. When the Chainlink feed is connected, it’s shown directly. Otherwise the app uses Coinbase’s live stream plus the usual gap to Chainlink, which it learns from Polymarket’s official prices for recent windows. The label above the price says which is in use.</dd>
@@ -2312,7 +2329,10 @@ $('#bkBox').addEventListener('input', () => { const b = $('#bkBox'); if (b.value
   const P = $('#p-settings'), cards = [...P.querySelectorAll(':scope > section.card')];
   const sound = cards.find(c => c.querySelector('#sound')); if (sound && cards[0]) cards[0].after(sound);
   const folds = store.get('folds', {});
-  [...P.querySelectorAll(':scope > section.card')].slice(2).forEach(c => {
+  const foldCards = [...P.querySelectorAll(':scope > section.card')].slice(2);
+  if (foldCards.length) { const lbl = document.createElement('div'); lbl.className = 'grouplbl'; lbl.textContent = 'More settings'; foldCards[0].before(lbl);
+    foldCards[0].classList.add('first'); foldCards[foldCards.length - 1].classList.add('last'); }
+  foldCards.forEach(c => {
     const h = c.querySelector(':scope > h3'); if (!h) return;
     const key = h.textContent.trim(); c.classList.add('fold'); if (folds[key]) c.classList.add('open');
     h.setAttribute('role', 'button'); h.tabIndex = 0; h.setAttribute('aria-expanded', String(!!folds[key]));
@@ -2723,7 +2743,7 @@ function ptRender(){
   $('#ptRows').innerHTML = T.slice(-100).reverse().map(t => { const pl = pnlOf(t);
     const r = t.res ? (t.res === t.side ? 'Won ' : 'Lost ') + signed(pl) : t.closed ? (t.why === 'Stop hit' ? 'Stopped ' : t.why ? 'Target ' : 'Sold ') + signed(pl) : t.w === cur ? 'Open' : 'Settling';
     return `<tr><td>${fmtT(t.w)}<br><span class="hint">${mmss(t.left)} left${t.auto ? ' · auto' : ''}${t.lim ? ' · limit' : ''}${t.ai ? ' · AI: ' + t.ai : ''}</span></td><td><b class="${t.side === 'Up' ? 'pt-up' : 'pt-dn'}">${t.side}</b> at ${cents(t.ask)}<br><span class="hint">${money(t.stake)} stake</span></td><td class="n ${pl == null ? '' : pl >= 0 ? 'pt-up' : 'pt-dn'}">${String(r).replace(/^(Won|Lost|Sold|Open)\s+/, '$1<br>')}</td></tr>`; }).join('')
-    || '<tr><td colspan="3" class="hint">No paper trades yet. Use the Paper buy buttons on the Live tab.</td></tr>';
+    || '<tr><td colspan="3" class="hint">No paper trades yet. Use Buy Up or Buy Down in the Paper trade card on the Live tab.</td></tr>';
 }
 
 $('#ptStake').value = store.get('ptStake', 10);
