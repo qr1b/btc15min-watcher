@@ -169,11 +169,6 @@ button.ghost{background:transparent;border:1px solid var(--edge);color:var(--mut
 .flow.empty i{background:var(--track)}
 .flowlbl{margin-top:6px;font-size:13px;font-weight:700}
 .lg-up{color:var(--up)}.lg-dn{color:var(--down)}
-#proList,#proWho{list-style:none;margin:8px 0 0;padding:0;font-size:13.5px}
-#proList li,#proWho li{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
-#proList li:first-child,#proWho li:first-child{border-top:0}
-#proList li span:last-child,#proWho li span:last-child{color:var(--mute);white-space:nowrap}
-#proList li.empty{display:block;color:var(--mute)}
 .tfbar{display:flex;gap:2px;margin-top:14px;padding:3px;border-radius:12px;background:var(--inner);width:max-content;max-width:100%;overflow-x:auto}
 .tfbar button{border:0;background:transparent;color:var(--mute);font:inherit;font-size:13px;font-weight:500;padding:6px 11px;border-radius:9px;cursor:pointer}
 .tfbar button[aria-pressed=true]{color:var(--bg);background:var(--ink);font-weight:700}
@@ -445,6 +440,24 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
 @keyframes tku{from{text-shadow:0 0 14px color-mix(in srgb,var(--up) 80%,transparent);color:var(--up)}}
 @keyframes tkd{from{text-shadow:0 0 14px color-mix(in srgb,var(--down) 80%,transparent);color:var(--down)}}
 @media (prefers-reduced-motion:reduce){.tick-up,.tick-dn{animation:none}}
+
+/* will the leader hold: six tiles */
+.stats.est6{grid-template-columns:repeat(3,1fr)}
+.stats.est6 div:nth-child(n+4) b{font-size:17px}
+/* chart in a soft glass well */
+.chartbox{border-radius:16px;background:color-mix(in srgb,var(--ink) 3%,transparent);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden;margin-right:0}
+/* slim odds bar */
+#mini{position:fixed;z-index:45;left:0;right:0;margin:0 auto;top:calc(8px + env(safe-area-inset-top));width:max-content;display:flex;align-items:center;gap:12px;
+  padding:6px 14px;border-radius:99px;font-size:13px;font-weight:700;cursor:pointer;background:var(--glass);
+  -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:inset 0 1px 0 var(--gloss),inset 0 0 0 1px var(--edge),0 6px 18px var(--shadow);
+  opacity:0;transform:translateY(-10px);pointer-events:none;transition:opacity .25s,transform .25s}
+#mini.on{opacity:1;transform:none;pointer-events:auto}
+#mini span{display:flex;align-items:center;gap:5px}
+#mini i{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent}
+#mini .mu{color:var(--up)}#mini .mu i{border-bottom:6px solid var(--up)}
+#mini .md{color:var(--down)}#mini .md i{border-top:6px solid var(--down)}
+#mini .mc{color:var(--mute);font-weight:600;padding-left:12px;border-left:1px solid var(--line)}
+@media (prefers-reduced-motion:reduce){#mini{transition:none}}
 .confetti{position:fixed;inset:0;width:100%;height:100%;z-index:69;pointer-events:none}
 .lossglow{position:fixed;inset:0;z-index:68;pointer-events:none;box-shadow:inset 0 0 90px 10px rgba(238,63,103,.55);animation:glow 1.2s ease-out forwards}
 @keyframes glow{from{opacity:0}25%{opacity:1}to{opacity:0}}
@@ -479,6 +492,7 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
     <div id="alert" role="alert"><svg class="ic aic" aria-hidden="true"><use id="alertIc" href="#i-bell"/></svg><span id="alertText"></span><button id="dismiss">Dismiss</button></div>
   </div>
 
+  <div id="mini" aria-hidden="true"><span class="mu"><i></i><b id="miniUp">--</b></span><span class="md"><i></i><b id="miniDn">--</b></span><span class="mc" id="miniCd">--:--</span></div>
   <div class="panel" id="p-live">
     <section class="card hero">
       <div class="clock">
@@ -500,16 +514,6 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
       </div>
     </section>
 
-    <section class="card" id="estCard">
-      <div class="row"><h3>Will the leader hold?</h3><span class="hint">model estimate</span></div>
-      <div class="stats">
-        <div><b id="frRisk">--</b><span>Flip risk</span></div>
-        <div><b id="frWin">--</b><span id="frLbl">Est. win chance</span></div>
-        <div><b id="frEdge">--</b><span>Edge vs ask, pts</span></div>
-      </div>
-      <div class="note" id="frNote">Gathering Bitcoin data for the flip-risk estimate…</div>
-      <details class="src"><summary>About this data</summary><div class="note" id="btcNote"></div></details>
-    </section>
 
     <section class="card" id="tradeCard">
       <div class="row"><h3>Paper trade</h3><span class="hint" id="ptBal">Paper balance --</span></div>
@@ -585,13 +589,18 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
         <div class="ai-log" id="aiLog"></div>
       </details>
     </section>
-    <section class="card" id="proCard">
-      <div class="row"><h3>Proven traders</h3><span class="hint" id="proMeta">Finding traders…</span></div>
-      <div class="flow"><i id="proUpBar"></i><i id="proDnBar"></i></div>
-      <div class="row flowlbl"><span id="proUp" class="lg-up">Up $0</span><span id="proDn" class="lg-dn">Down $0</span></div>
-      <ul id="proList"></ul>
-      <details class="src"><summary>Who’s on the list</summary><ul id="proWho"></ul>
-        <div class="note">Accounts that made money on these markets over roughly the last 8 hours, traded in at least 5 windows, and came out ahead in at least 60% of them. Past results can be luck, and some of these may be bots. Names come from public Polymarket profiles.</div></details>
+    <section class="card" id="estCard">
+      <div class="row"><h3>Will the leader hold?</h3><span class="hint" id="frSrc">model estimate</span></div>
+      <div class="stats est6">
+        <div><b id="frRisk">--</b><span>Flip risk</span></div>
+        <div><b id="frWin">--</b><span id="frLbl">Est. win chance</span></div>
+        <div><b id="frEdge">--</b><span id="frEdgeL">Best edge, pts</span></div>
+        <div><b id="frFair">--</b><span id="frFairL">Worth paying up to</span></div>
+        <div><b id="frAsk">--</b><span id="frAskL">Polymarket ask</span></div>
+        <div><b id="frSwing">--</b><span>Typical swing to close</span></div>
+      </div>
+      <div class="note" id="frNote">Gathering Bitcoin data for the flip-risk estimate…</div>
+      <details class="src"><summary>About this data</summary><div class="note" id="btcNote"></div></details>
     </section>
   </div>
 
@@ -626,10 +635,6 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
         <div class="row"><label for="minDepth">Available within 1¢</label><input type="range" id="minDepth" min="0" max="2000" step="50"><b id="minDepthVal">Off</b></div>
         <div class="hint">Skip alerts when too little is on offer near the best price to fill your order. 0 turns it off.</div>
       </div>
-      <div class="set">
-        <label><input type="checkbox" id="skipPros"> Skip when proven traders lean the other way</label>
-        <div class="hint">At least two of them with $200 or more net on the opposite side.</div>
-      </div>
     </section>
 
     <section class="card controls">
@@ -637,10 +642,6 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
       <div class="set">
         <div class="row"><label for="rev">Reversal warning</label><input type="range" id="rev" min="0" max="30" step="1"><b id="revVal">−10 pts</b></div>
         <div class="hint">After an alert, warns if that side drops this far from its peak. 0 turns it off.</div>
-      </div>
-      <div class="set">
-        <label><input type="checkbox" id="proAlert"> Alert when proven traders lean one way</label>
-        <div class="hint">Once per window, when at least two of them have put $300 or more net on one side.</div>
       </div>
       <div class="set">
         <div class="row"><label for="fast">Fast-move alert</label><input type="range" id="fast" min="0" max="30" step="1"><b id="fastVal">+10 pts / 30s</b></div>
@@ -816,7 +817,7 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
       <dl>
         <dt>Alert at</dt><dd>Fires when Up or Down reaches this chance, once per side per window. It re-arms if that side falls 5 points below the level.</dd>
         <dt>Time window</dt><dd>Only alerts in the last N minutes. “Any time” alerts whenever the level is reached. If the level is reached early, the alert waits until the window opens.</dd>
-        <dt>Only alert when</dt><dd>Optional extra checks for the main alert: the app’s best estimate must be high enough, enough must be on offer within 1¢ of the best price, and proven traders must not be leaning the other way. When one fails, the line under the split bar says which, for example “Up alert held: best estimate 84% &lt; 90%”.</dd>
+        <dt>Only alert when</dt><dd>Optional extra checks for the main alert: the app’s best estimate must be high enough, and enough must be on offer within 1¢ of the best price. When one fails, the line under the split bar says which, for example “Up alert held: best estimate 84% &lt; 90%”.</dd>
         <dt>Fees</dt><dd>Includes Polymarket’s taker fee for crypto markets in the multiplier, edge, break-even and net results. Resting limit orders (makers) pay no fee.</dd>
         <dt>Reversal warning</dt><dd>After an alert, warns you if that side drops this many points from its peak while the window is still open. The alert is marked “reversed” in your history.</dd>
         <dt>Fast-move alert</dt><dd>Warns when a side rises this many points within 30 seconds, even below your main level. It waits 60 seconds before repeating for the same side.</dd>
@@ -834,7 +835,7 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
         <dt>Net per $100 bets</dt><dd>What you would have made or lost by betting $100 on every finished alert.</dd>
         <dt>By time left and conditions</dt><dd>Win rate for alerts in the last 2 minutes, 2 to 5 minutes, and 5+ minutes, then by volatility level and around news. Use it to choose a time window and whether to pause alerts in wild or news periods.</dd>
         <dt>Combined estimate</dt><dd>When enough past data is in, the win chance on the Live tab blends the model with the market’s own odds, weighted by which predicted better on windows held out from fitting. Bitcoin’s last-2-minute move (momentum) is added only if it made those predictions more accurate. The line under the tiles shows the model and market numbers separately.</dd>
-        <dt>Proven traders</dt><dd>Accounts that made money on most recent windows. The card shows their trades in the current window and how much they’ve put on each side. Selling Up counts toward Down, and selling Down toward Up. It’s a hint, not a signal to copy: past profits can be luck.</dd>
+        
         <dt>Model accuracy</dt><dd>How the win-chance model has done over roughly the last day of windows. For each range of predicted chances, it shows how often the leader actually won. If the model said 90–95% and leaders won about that often, the numbers can be trusted.</dd>
         <dt>Every window</dt><dd>Records the odds at 5, 3, 2 and 1 minutes left in every window the app is open, then how it ended. For each time it shows how often the leader at your alert level won, what the market implied, and what the flip-risk model said.</dd>
         <dt>Clear history</dt><dd>Erases saved alerts. History lives in this browser only.</dd>
@@ -886,7 +887,7 @@ const FEE_RATE = .07;
 const feeOf = p => useFees && p > 0 && p < 1 ? FEE_RATE * p * (1 - p) : 0;
 const costOf = p => p + feeOf(p);
 // extra conditions for the main alert
-let minBest = store.get('minBest', 0), minDepth = store.get('minDepth', 0), skipPros = store.get('skipPros', false);
+let minBest = store.get('minBest', 0), minDepth = store.get('minDepth', 0);
 // data delay and clock check
 let lagPm = [], lagCb = [];
 let pauseWild = store.get('pauseWild', false), pauseNews = store.get('pauseNews', false), warnNews = store.get('warnNews', true);
@@ -1035,7 +1036,6 @@ function gateWhy(side){
     if (pr * 100 < minBest) return `best estimate ${(pr * 100).toFixed(0)}% < ${minBest}%`;
   }
   if (minDepth && last) { const d = side === 'Up' ? last.dUp : last.dDn; if (d != null && d < minDepth) return `only $${Math.round(d)} within 1¢`; }
-  if (skipPros && proFlow.who.size >= 2) { const lean = proFlow.Up - proFlow.Down; if ((side === 'Up' ? -lean : lean) >= 200) return 'proven traders lean the other way'; }
   return null;
 }
 
@@ -1485,7 +1485,6 @@ async function backfill(){
     const keep = {}; for (const [w, o] of Object.entries(official)) if (+w > cur - 100 * W && o.ptb > 0) keep[w] = o;
     store.set('official', keep);
     fitAll();
-    fetchPros();
   } finally { backfilling = false; }
 }
 
@@ -1639,7 +1638,7 @@ function estimate(){
   return out;
 }
 
-/* ---------- Proven traders ---------- */
+/* ---------- data fetch helper ---------- */
 async function dataGet(url, ms = 12000){
   try { const r = await net(url, ms); if (r.ok) return r; throw new Error('HTTP ' + r.status); }
   catch (e) {
@@ -1651,103 +1650,7 @@ async function dataGet(url, ms = 12000){
     return {ok: true, json: async () => data};
   }
 }
-const proTrades = async (cid, min) => {
-  try { return await (await dataGet(`https://data-api.polymarket.com/trades?market=${cid}&limit=10000&filterType=CASH&filterAmount=${min}`, 15000)).json(); }
-  catch { return await (await dataGet(`https://data-api.polymarket.com/trades?market=${cid}&limit=500&filterType=CASH&filterAmount=${min}`, 15000)).json(); }
-};
-let prosBusy = false, prosNote = '', prosNext = 0;
-let pros = store.get('pros', null), curCid = null, proFeed = [], proSeen = new Set(), proFlow = {Up: 0, Down: 0, who: new Set()}, proAlerted = false, proAlert = store.get('proAlert', false), proBusy = false;
-const shortW = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : 'unknown';
-
-async function fetchPros(){
-  if (pros && Date.now() - pros.at < 50 * 60000 && pros.list && pros.list.length) return renderPros();
-  if (prosBusy || Date.now() < prosNext) return renderPros();
-  const wins = Object.entries(official).filter(([, o]) => o.cid && o.ptb > 0 && o.fin > 0).sort((a, b) => b[0] - a[0]).slice(0, 32);
-  if (wins.length < 8) { prosNote = `Loading past windows (${wins.length}/8)…`; return renderPros(); }
-  prosBusy = true;
-  const agg = new Map(); let ok = 0, n = 0, lastErr = '';
-  try {
-  for (const [, o] of wins) {
-    const upWon = o.fin >= o.ptb; n++;
-    prosNote = `Checking past windows ${n}/${wins.length}…`; renderPros();
-    try {
-      const rows = await proTrades(o.cid, 20); ok++;
-      const per = new Map();
-      for (const x of rows) {
-        if (!x.proxyWallet || !(x.size > 0) || !(x.price > 0)) continue;
-        const isUp = /up/i.test(x.outcome || ''), won = isUp === upWon ? 1 : 0;
-        const pnl = x.side === 'SELL' ? x.size * (x.price - won) : x.size * (won - x.price);
-        const e = per.get(x.proxyWallet) || {pnl: 0, vol: 0, name: x.name || x.pseudonym || ''};
-        e.pnl += pnl; e.vol += x.size * x.price; per.set(x.proxyWallet, e);
-      }
-      for (const [w, e] of per) {
-        const a = agg.get(w) || {w, name: e.name, pnl: 0, vol: 0, windows: 0, good: 0};
-        a.pnl += e.pnl; a.vol += e.vol; a.windows++; if (e.pnl > 0) a.good++; if (!a.name) a.name = e.name; agg.set(w, a);
-      }
-    } catch (e) { lastErr = String(e && e.message || e); }
-    await sleep(300);
-  }
-  } finally { prosBusy = false; }
-  if (!ok) { prosNote = `Couldn’t load Polymarket’s trade data${lastErr ? ' (' + lastErr.slice(0, 40) + ')' : ''}. Retrying in 5 min.`; prosNext = Date.now() + 5 * 60000; return renderPros(); }
-  prosNote = '';
-  const list = [...agg.values()].filter(a => a.windows >= 5 && a.pnl > 50 && a.good / a.windows >= .6)
-    .sort((a, b) => b.pnl - a.pnl).slice(0, 30)
-    .map(a => ({w: a.w, name: a.name || shortW(a.w), pnl: Math.round(a.pnl), windows: a.windows, wr: +(a.good / a.windows).toFixed(2)}));
-  pros = {at: Date.now(), span: wins.length, list}; store.set('pros', pros);
-  if (!list.length) prosNext = Date.now() + 10 * 60000;
-  renderPros();
-}
-
-async function fetchProFeed(){
-  if (proBusy || !curCid || !pros || !pros.list || !pros.list.length || document.hidden) return;
-  proBusy = true;
-  try {
-    const r = await dataGet(`https://data-api.polymarket.com/trades?market=${curCid}&limit=1000&filterType=CASH&filterAmount=10&start=${cur}`, 8000);
-    const set = new Map(pros.list.map(p => [p.w.toLowerCase(), p])); let changed = false;
-    for (const x of await r.json()) {
-      const p = x.proxyWallet && set.get(x.proxyWallet.toLowerCase()); if (!p) continue;
-      const key = `${x.transactionHash}|${x.asset}|${x.size}|${x.side}`; if (proSeen.has(key)) continue; proSeen.add(key);
-      const isUp = /up/i.test(x.outcome || ''), usd = x.size * x.price, lean = (x.side === 'SELL') !== isUp ? 'Up' : 'Down';
-      proFlow[lean] += usd; proFlow.who.add(p.w);
-      proFeed.push({t: +x.timestamp > 1e12 ? +x.timestamp / 1000 : +x.timestamp, name: p.name, side: x.side, out: isUp ? 'Up' : 'Down', usd, price: x.price});
-      changed = true;
-    }
-    if (changed) {
-      proFeed.sort((a, b) => b.t - a.t); proFeed = proFeed.slice(0, 40); renderPros();
-      const net2 = proFlow.Up - proFlow.Down;
-      if (proAlert && !proAlerted && proFlow.who.size >= 2 && Math.abs(net2) >= 300) {
-        proAlerted = true; announce(`Proven traders lean ${net2 > 0 ? 'Up' : 'Down'}: $${Math.round(Math.abs(net2)).toLocaleString()} net from ${proFlow.who.size} traders`, 'fast');
-      }
-    }
-  } catch {} finally { proBusy = false; }
-}
-
-function renderPros(){
-  const meta = $('#proMeta'), ul = $('#proList'), who = $('#proWho'); if (!meta) return;
-  if (prosNote && !(pros && pros.list && pros.list.length)) { meta.textContent = prosNote; if (!pros || !pros.list) return; }
-  else if (!pros || !pros.list) { meta.textContent = 'Finding traders…'; return; }
-  else if (!pros.list.length) { meta.textContent = `None qualified in the last ${Math.round(pros.span / 4)}h. Checking again soon.`; }
-  if (pros.list.length) meta.textContent = `${pros.list.length} traders · last ${Math.round(pros.span / 4)}h`;
-  const tot = proFlow.Up + proFlow.Down;
-  $('#proUpBar').style.flexGrow = tot ? proFlow.Up : 1; $('#proDnBar').style.flexGrow = tot ? proFlow.Down : 1;
-  $('#proUpBar').parentElement.classList.toggle('empty', !tot);
-  $('#proUp').textContent = `Up $${Math.round(proFlow.Up).toLocaleString()}`; $('#proDn').textContent = `Down $${Math.round(proFlow.Down).toLocaleString()}`;
-  ul.textContent = '';
-  if (!proFeed.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'No trades from them in this window yet.'; ul.append(li); }
-  for (const f of proFeed.slice(0, 6)) {
-    const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
-    a.textContent = `${f.name} ${f.side === 'SELL' ? 'sold' : 'bought'} ${f.out} · $${Math.round(f.usd).toLocaleString()} at ${Math.round(f.price * 100)}¢`;
-    a.className = (f.side === 'SELL') !== (f.out === 'Up') ? 'lg-up' : 'lg-dn';
-    b.textContent = mmss(Math.max(0, Math.round(nowS() - f.t))) + ' ago';
-    li.append(a, b); ul.append(li);
-  }
-  who.textContent = '';
-  for (const p of (pros.list || []).slice(0, 10)) {
-    const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
-    a.textContent = p.name; b.textContent = `+$${p.pnl.toLocaleString()} · won ${Math.round(p.wr * 100)}% of ${p.windows} windows`;
-    li.append(a, b); who.append(li);
-  }
-}
+let curCid = null;
 
 function model(){
   if (!ptb || btcLost()) return null;
@@ -1767,21 +1670,45 @@ function model(){
   return {d, spot: P - ptb.v, tau, sd, mean, raw, pUp};
 }
 
+// highest ask (in price terms) still worth paying for a side the estimate gives probability q, after Polymarket's fee
+function fairAsk(q){
+  if (!(q > 0)) return 0;
+  let lo = 0, hi = .999; for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (costOf(mid) <= q) lo = mid; else hi = mid; }
+  return lo;
+}
+let riskHist = [];
 function drawRisk(){
   const m = estimate(), set = (id, t, c) => { const e = $(id); e.textContent = t; e.style.color = c || ''; };
-  if (!m) { set('#frRisk', '--'); set('#frWin', '--'); set('#frEdge', '--'); $('#frNote').textContent = ptb ? 'Gathering Bitcoin data for the flip-risk estimate…' : 'Waiting for this window’s price to beat…'; return; }
+  const blank = () => { for (const id of ['#frRisk', '#frWin', '#frEdge', '#frFair', '#frAsk', '#frSwing']) set(id, '--'); };
+  if (!m) { blank(); riskHist = []; $('#frNote').textContent = ptb ? 'Gathering Bitcoin data for the flip-risk estimate…' : 'Waiting for this window’s price to beat…'; return; }
   const lead = m.pUp >= .5 ? 'Up' : 'Down', hold = lead === 'Up' ? m.pUp : 1 - m.pUp;
-  const cost = last && !last.delayed ? costOf(lead === 'Up' ? (last.aUp || last.up) : (last.aDn || last.dn)) : null;
-  set('#frRisk', ((1 - hold) * 100).toFixed(1) + '%');
+  const live = last && !last.delayed;
+  // Polymarket's best asks (fall back to the midpoint only if the book has no ask)
+  const askOf = side => !live ? null : side === 'Up' ? (last.aUp > 0 && last.aUp < 1 ? last.aUp : last.up) : (last.aDn > 0 && last.aDn < 1 ? last.aDn : last.dn);
+  const edgeOf = side => { const a = askOf(side); if (!(a > 0 && a < 1)) return null; const q = side === 'Up' ? m.pUp : 1 - m.pUp; return (q - costOf(a)) * 100; };
+  const eU = edgeOf('Up'), eD = edgeOf('Down');
+  // trend of flip risk over the last ~60s, so "rising" / "falling" means something
+  const now = nowS(); riskHist.push([now, 1 - hold, lead]); riskHist = riskHist.filter(r => r[0] > now - 75 && r[2] === lead);
+  const old = riskHist.find(r => r[0] <= now - 45), dr = old ? (1 - hold - old[1]) * 100 : 0;
+  const arrow = Math.abs(dr) >= 2 ? (dr > 0 ? ' ↑' : ' ↓') : '';
+  set('#frRisk', ((1 - hold) * 100).toFixed(1) + '%' + arrow, arrow ? (dr > 0 ? 'var(--down)' : 'var(--up)') : '');
   $('#frLbl').textContent = `${m.combined ? 'Best est.: ' : 'Est. '}${lead} wins`;
   set('#frWin', (hold * 100).toFixed(1) + '%');
-  if (cost) { const e = (hold - cost) * 100; set('#frEdge', (e >= 0 ? '+' : '−') + Math.abs(e).toFixed(1), e >= 3 ? 'var(--up)' : e <= -3 ? 'var(--down)' : ''); }
-  else set('#frEdge', '--');
+  if (eU == null && eD == null) { set('#frEdge', '--'); $('#frEdgeL').textContent = 'Best edge, pts'; }
+  else { const side = eD == null || (eU != null && eU >= eD) ? 'Up' : 'Down', e = side === 'Up' ? eU : eD;
+    set('#frEdge', (e >= 0 ? '+' : '−') + Math.abs(e).toFixed(1), e >= 3 ? 'var(--up)' : e <= -3 ? 'var(--down)' : '');
+    $('#frEdgeL').textContent = `Best edge: ${side}, pts`; }
+  const fair = fairAsk(hold), ask = askOf(lead);
+  set('#frFair', (fair * 100).toFixed(1) + '¢'); $('#frFairL').textContent = `${lead} worth paying up to`;
+  set('#frAsk', ask ? (ask * 100).toFixed(1) + '¢' : '--', ask ? (ask <= fair ? 'var(--up)' : 'var(--down)') : ''); $("#frAskL").textContent = `${lead} ask now`;
+  set('#frSwing', '±$' + m.sd.toFixed(0));
+  $('#frSrc').textContent = m.combined ? (combo.pick === 'market' ? 'following market' : combo.pick === 'model' ? 'model' : 'model + market') : calib && calib.ready ? 'calibrated model' : 'model estimate';
   const tail = twapL && m.tau < twapL ? ` Settlement is the ${twapL}-second average, now tracking $${Math.abs(m.d).toFixed(0)} ${m.d >= 0 ? 'above' : 'below'} the price to beat.` : '';
   const pc = v => (v * 100).toFixed(0) + '%', mUp = m.pModel, kUp = m.pMarket;
-  const cal = m.combined ? ` ${combo.pick === 'market' ? 'Following the market, which tested most accurate' : combo.pick === 'model' ? 'Following the model, which tested most accurate' : 'Blend of model and market'}: model says Up ${pc(mUp)}, market ${pc(kUp)}${combo.useMom ? ', momentum included' : ''}.` : calib && calib.ready ? ` Model calibrated on ${calib.windows} recent windows.` : ' Not yet calibrated against past results.';
+  const cal = m.combined ? ` ${combo.pick === 'market' ? 'Following the market, which tested most accurate' : combo.pick === 'model' ? 'Following the model, which tested most accurate' : 'Blend of model and market'}: model says Up ${pc(mUp)}, Polymarket ${pc(kUp)}${combo.useMom ? ', momentum included' : ''}.` : calib && calib.ready ? ' Calibrated on past windows’ official results.' : '';
   const nb = newsBoost(nowS(), cur + W) > 1 ? ' Widened for scheduled news.' : '';
-  $('#frNote').textContent = `${lead} leads by $${Math.abs(m.spot).toFixed(0)} with ${mmss(Math.round(m.tau))} left. Typical swing in that time: about ±$${m.sd.toFixed(0)}.${tail}${nb}${cal} Edge = this estimate minus the price you’d pay.`;
+  const ptbTxt = ptb.src === 'official' ? 'Polymarket’s official price to beat' : 'an estimated price to beat (official one not posted yet)';
+  $('#frNote').textContent = `${lead} leads by $${Math.abs(m.spot).toFixed(0)} against ${ptbTxt}, with ${mmss(Math.round(m.tau))} left.${tail}${nb}${cal} Edge = estimated chance minus Polymarket’s ask plus fee. “Worth paying up to” is the ask where that edge hits zero.`;
 }
 
 const PTB_LABEL = {official: 'official', chainlink: 'from Chainlink', 'coinbase-live': 'estimated', 'coinbase-candle': 'estimated'};
@@ -1937,7 +1864,7 @@ function lwOpts(){
     autoSize: true,
     layout: {background: {type: 'solid', color: 'transparent'}, textColor: T.mute, fontFamily: '"Space Grotesk", system-ui, sans-serif', fontSize: 11, attributionLogo: true,
       panes: {separatorColor: T.line, separatorHoverColor: T.line}},
-    grid: {vertLines: {color: T.line}, horzLines: {color: T.line}},
+    grid: {vertLines: {visible: false}, horzLines: {color: T.line}},
     rightPriceScale: {borderColor: T.line, scaleMargins: {top: .12, bottom: .1}},
     timeScale: {borderColor: T.line, timeVisible: true, secondsVisible: false, rightOffset: TF[tfKey].s === 60 ? 10 : 4, barSpacing: 8,
       tickMarkFormatter: (t, type) => { const d = new Date(t * 1000);
@@ -1947,10 +1874,13 @@ function lwOpts(){
     handleScroll: {vertTouchDrag: false}};
 }
 
+let lwArea = null;
 function lwInit(){
   if (lw || !window.LightweightCharts) return;
   const L = LightweightCharts, T = chartTheme();
   lw = L.createChart($('#lw'), lwOpts());
+  lwArea = lw.addSeries(L.AreaSeries, {lineColor: 'rgba(0,0,0,0)', lineWidth: 1, topColor: 'rgba(247,147,26,.20)', bottomColor: 'rgba(247,147,26,0)',
+    priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
   lwS.c = lw.addSeries(L.CandlestickSeries, {upColor: T.up, downColor: T.dn, borderUpColor: T.up, borderDownColor: T.dn, wickUpColor: T.up, wickDownColor: T.dn,
     priceFormat: {type: 'price', precision: 2, minMove: .01}});
   lw.subscribeCrosshairMove(prm => { lwHover = prm && prm.time && prm.seriesData ? prm.seriesData.get(lwS.c) : null; lwLegend(); });
@@ -2006,13 +1936,15 @@ function lwData(){
 
 function drawCandles(){
   lwInit(); if (!lw) { legend(null); return; }
-  if (!cds.length) { lwS.c.setData([]); for (const k in lwS) if (k !== 'c') lwS[k].setData([]); lwKey = null; legend(null); lwShade(); return; }
+  if (!cds.length) { lwS.c.setData([]); if (lwArea) lwArea.setData([]); for (const k in lwS) if (k !== 'c') lwS[k].setData([]); lwKey = null; legend(null); lwShade(); return; }
   const key = {g: cGen, n: cds.length, t0: cds[0].t}, d = lwData();
   const same = lwKey && lwKey.g === key.g && lwKey.t0 === key.t0 && key.n >= lwKey.n && key.n - lwKey.n <= 1;
-  if (same) { for (const k in lwS) { const a = d[k]; if (a && a.length) lwS[k].update(a[a.length - 1]); } }
+  const areaPts = d.c.map(x => ({time: x.time, value: x.close}));
+  if (same) { for (const k in lwS) { const a = d[k]; if (a && a.length) lwS[k].update(a[a.length - 1]); } if (lwArea && areaPts.length) lwArea.update(areaPts[areaPts.length - 1]); }
   else {
     const r = lw.timeScale().getVisibleLogicalRange(), shift = lwKey && lwKey.g === key.g && key.t0 < lwKey.t0 ? cds.findIndex(c => c.t === lwKey.t0) : 0;
     for (const k in lwS) if (d[k]) lwS[k].setData(d[k]);
+    if (lwArea) lwArea.setData(areaPts);
     if (shift > 0 && r) lw.timeScale().setVisibleLogicalRange({from: r.from + shift, to: r.to + shift});
     else if (!lwKey || lwKey.g !== key.g) { lw.timeScale().applyOptions({rightOffset: TF[tfKey].s === 60 ? 10 : 4}); lw.timeScale().setVisibleLogicalRange({from: cds.length - 70, to: cds.length + (TF[tfKey].s === 60 ? 10 : 4)}); }
   }
@@ -2020,7 +1952,7 @@ function drawCandles(){
   // price to beat, shifted onto the Coinbase candles
   const s = TF[tfKey].s, open = ptb && s <= 900 ? ptb.v - basisVal() : null;
   if (open != null) {
-    const o = {price: open, color: chartTheme().mute, lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: `Beat ${Math.round(ptb.v).toLocaleString()}${ptb.src === 'official' ? '' : ' est.'}`};
+    const o = {price: open, color: '#f7931a', lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: `Beat ${Math.round(ptb.v).toLocaleString()}${ptb.src === 'official' ? '' : ' est.'}`};
     if (lwBeat) lwBeat.applyOptions(o); else lwBeat = lwS.c.createPriceLine(o);
   } else if (lwBeat) { lwS.c.removePriceLine(lwBeat); lwBeat = null; }
   lwShade(); lwLegend();
@@ -2228,7 +2160,7 @@ function accept(v, from){
 
 async function tick(){
   const now = Math.floor(Date.now() / 1000), start = now - now % W;
-  if (start !== cur) { cur = start; last = null; tok = null; alerted = {}; watch = {}; hist = []; lastFast = {}; ptb = null; curCid = null; proFeed = []; proSeen = new Set(); proFlow = {Up: 0, Down: 0, who: new Set()}; proAlerted = false; renderPros(); $('#alert').classList.remove('show'); computePtb(); setTimeout(fetchOfficial, 1000); }
+  if (start !== cur) { cur = start; last = null; tok = null; alerted = {}; watch = {}; hist = []; lastFast = {}; ptb = null; curCid = null; $('#alert').classList.remove('show'); computePtb(); setTimeout(fetchOfficial, 1000); }
   try {
     if (!tok) await gamma();
     if (tok) ensureStream();
@@ -2537,12 +2469,12 @@ twoTap($('#clearW'), 'Clear', () => { wlog = []; store.set('wlog', wlog); render
 renderWins();
 connectCL(); connectCb();
 setInterval(fetchOfficial, 30000);
-setTimeout(backfill, 4000); setInterval(backfill, 3600000); renderAccuracy(); renderPros(); setInterval(fetchProFeed, 6000);
-setTimeout(fetchPros, 15000); setInterval(fetchPros, 60000);
+setTimeout(backfill, 4000); setInterval(backfill, 3600000); renderAccuracy();
+
 chartInput(); setTf(tfKey);
 volFetch(); setInterval(volFetch, 60000);
 renderNewsList(); setInterval(renderNewsList, 60000); renderConditions();
-for (const [id, get, set] of [['useFees', () => useFees, v => { useFees = v; renderLog(); }], ['skipPros', () => skipPros, v => skipPros = v], ['proAlert', () => proAlert, v => proAlert = v], ['pauseWild', () => pauseWild, v => pauseWild = v], ['pauseNews', () => pauseNews, v => pauseNews = v], ['warnNews', () => warnNews, v => warnNews = v]]) {
+for (const [id, get, set] of [['useFees', () => useFees, v => { useFees = v; renderLog(); }], ['pauseWild', () => pauseWild, v => pauseWild = v], ['pauseNews', () => pauseNews, v => pauseNews = v], ['warnNews', () => warnNews, v => warnNews = v]]) {
   const el = $('#' + id); el.checked = get(); el.onchange = e => { set(e.target.checked); store.set(id, e.target.checked); render(); };
 }
 setInterval(refreshCandles, 30000);
@@ -2614,6 +2546,19 @@ setInterval(() => {
   drawCandles();
 }, 1000);
 setInterval(clock, 500);
+(() => { // slim odds bar once the main odds card scrolls away (Live tab only)
+  const bar = $('#mini'), hero = $('.hero'); let away = false;
+  const paint = () => {
+    const on = away && store.get('tab', 'live') === 'live' && !$('#alert').classList.contains('show');
+    bar.classList.toggle('on', on); if (!on) return;
+    $('#miniUp').textContent = last ? Math.round(last.up * 100) + '%' : '--';
+    $('#miniDn').textContent = last ? Math.round(last.dn * 100) + '%' : '--';
+    $('#miniCd').textContent = $('#count').textContent;
+  };
+  new IntersectionObserver(es => { away = !es[0].isIntersecting && es[0].boundingClientRect.top < 0; paint(); }, {threshold: 0}).observe(hero);
+  bar.onclick = () => window.scrollTo({top: 0, behavior: 'smooth'});
+  setInterval(paint, 500);
+})();
 // home-screen widget: hand it the live numbers (Android only)
 let widgetSent = '', widgetAt = 0;
 setInterval(() => {
@@ -2678,7 +2623,6 @@ Bitcoin now (settlement scale): $${f2(P)}${ptb && P != null ? `, ${P >= ptb.v ? 
 Market odds: Up ${last ? c(last.up) : '?'} (ask ${last ? c(last.aUp) : '?'}), Down ${last ? c(last.dn) : '?'} (ask ${last ? c(last.aDn) : '?'})${last && last.delayed ? ' [delayed quote]' : ''}.
 This app's statistical model: Up ${m ? (m.pUp * 100).toFixed(1) + '%' : '?'}${m ? `; typical swing to the close ±$${m.sd.toFixed(0)}; projected settlement $${f2(m.mean)}` : ''}${m && m.combined ? ' (blended with the market, tested on past windows)' : ''}.
 Volatility: ${volLvl || '?'}${volRatio ? ` (last 10 min at ${volRatio.toFixed(2)}× the 5-hour norm)` : ''}. ${n.active ? 'Scheduled news is happening now: ' + (n.active.name || 'major release') + '.' : n.next ? 'Next scheduled news in ' + Math.round((n.next.t - t) / 60) + ' min.' : ''}
-Proven Polymarket traders this window: Up $${Math.round(proFlow.Up)}, Down $${Math.round(proFlow.Down)}.
 Recent window results, oldest first: ${past || 'none logged'}.
 Last 30 one-minute candles (settlement scale, oldest first):
 ${candles.join('\n') || 'none loaded'}
