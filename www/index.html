@@ -543,9 +543,10 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
         <details id="ptMore"><summary>Auto-buy, limit orders and auto-sell</summary>
           <div class="orow abrow"><label class="abon"><input type="checkbox" id="abOn"> Auto-buy</label>
             <select id="abSide" aria-label="Which side to auto-buy"><option value="lead">the leader</option><option value="Up">Up</option><option value="Down">Down</option></select></div>
-          <div class="orow abrow"><span class="nw">at <input type="number" id="abPct" min="51" max="99" step="1" inputmode="numeric" aria-label="Odds to buy at, percent">% or more,</span>
+          <div class="orow abrow"><span class="nw">between <input type="number" id="abPct" min="51" max="99" step="1" inputmode="numeric" aria-label="Lowest odds to buy at, percent">%</span>
+            <span class="nw">and <input type="number" id="abMax" min="51" max="99" step="1" inputmode="numeric" aria-label="Highest odds to buy at, percent">%,</span>
             <span class="nw"><input type="number" id="abMin" min="1" max="15" step="1" inputmode="numeric" aria-label="Minutes left or less"> min or less left</span></div>
-          <div class="hint">Once per window, at your paper stake, using Polymarket’s live odds. It fills like a normal paper order: 1–2 seconds later, against the real order book.</div>
+          <div class="hint">Once per window, at your paper stake, the first moment that side’s Polymarket odds are inside your range. Set the top to 99% for no upper limit. It fills like a normal paper order: 1–2 seconds later, against the real order book.</div>
           <div class="orow">Buy <select id="loSide" aria-label="Side"><option>Up</option><option>Down</option></select> if it drops to
             <input type="number" id="loPx" min="1" max="99" step="1" inputmode="numeric" aria-label="Limit price in cents">¢ <button class="ghost" id="loGo">Place</button></div>
           <div class="hint">Fills at your stake if the ask reaches your price before this window ends, otherwise it’s cancelled.</div>
@@ -2890,14 +2891,14 @@ function sell(id, why){
 // pending limit orders, and take-profit / stop-loss on open trades
 pt.orders = Array.isArray(pt.orders) ? pt.orders : [];
 // auto-buy rule: {on, side: 'lead'|'Up'|'Down', pct, min}
-const abRule = () => ({on: store.get('abOn', false), side: store.get('abSide', 'lead'), pct: store.get('abPct', 85), min: store.get('abMin', 3)});
-const abTxt = r => `${r.side === 'lead' ? 'the leader' : r.side} at ${r.pct}%+ with ${r.min} min or less left`;
+const abRule = () => ({on: store.get('abOn', false), side: store.get('abSide', 'lead'), pct: store.get('abPct', 85), max: Math.max(store.get('abPct', 85), store.get('abMax', 99)), min: store.get('abMin', 3)});
+const abTxt = r => `${r.side === 'lead' ? 'the leader' : r.side} at ${r.max >= 99 ? r.pct + '%+' : r.pct + '–' + r.max + '%'} with ${r.min} min or less left`;
 let abDone = store.get('abDone', 0);
 function runAuto(){
   const r = abRule(); if (!r.on || !cur || abDone === cur || !last || last.delayed) return;
   const left = cur + W - nowS(); if (left > r.min * 60 || left < 3) return;
   const side = r.side === 'lead' ? (last.up >= last.dn ? 'Up' : 'Down') : r.side, p = side === 'Up' ? last.up : last.dn;
-  if (!(p * 100 >= r.pct)) return;
+  if (!(p * 100 >= r.pct && p * 100 <= r.max)) return;
   abDone = cur; store.set('abDone', cur);
   if (stakeOf() > balance() + 1e-9) { flashMsg('Auto-buy skipped: not enough paper balance.'); return; }
   announce(`Auto-buy: ${side} at ${(p * 100).toFixed(0)}% with ${mmss(Math.round(left))} left`, '', side === 'Down');
@@ -3017,12 +3018,13 @@ $('#ptPos').onclick = e => { const b = e.target.closest('[data-sell]'); if (b) s
   const c = e.target.closest('[data-cancel]'); if (c) { pt.orders = pt.orders.filter(o => o.id !== c.dataset.cancel); save(); }
   if (e.target.closest('[data-aboff]')) { store.set('abOn', false); $('#abOn').checked = false; ptRender(); } };
 // auto-buy controls
-{ const on = $('#abOn'), sd = $('#abSide'), pc = $('#abPct'), mn = $('#abMin'), r = abRule();
-  on.checked = r.on; sd.value = r.side; pc.value = r.pct; mn.value = r.min;
+{ const on = $('#abOn'), sd = $('#abSide'), pc = $('#abPct'), mx = $('#abMax'), mn = $('#abMin'), r = abRule();
+  on.checked = r.on; sd.value = r.side; pc.value = r.pct; mx.value = r.max; mn.value = r.min;
   const clamp = (v, lo, hi, d) => { v = Math.round(+v); return v >= lo && v <= hi ? v : d; };
   on.onchange = () => { store.set('abOn', on.checked); if (on.checked) flashMsg('Auto-buy armed: ' + abTxt(abRule()) + '.'); ptRender(); };
   sd.onchange = () => { store.set('abSide', sd.value); ptRender(); };
-  pc.onchange = () => { const v = clamp(pc.value, 51, 99, 85); pc.value = v; store.set('abPct', v); ptRender(); };
+  pc.onchange = () => { const v = clamp(pc.value, 51, 99, 85); pc.value = v; store.set('abPct', v); if (+mx.value < v) { mx.value = v; store.set('abMax', v); } ptRender(); };
+  mx.onchange = () => { const v = clamp(mx.value, 51, 99, 99); mx.value = Math.max(v, +pc.value); store.set('abMax', +mx.value); ptRender(); };
   mn.onchange = () => { const v = clamp(mn.value, 1, 15, 3); mn.value = v; store.set('abMin', v); ptRender(); }; }
 $('#loGo').onclick = () => {
   const lim = +$('#loPx').value / 100, side = $('#loSide').value, stake = stakeOf();
