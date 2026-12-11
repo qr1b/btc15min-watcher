@@ -227,7 +227,7 @@ dd{margin:3px 0 0;color:var(--mute);font-size:14px}
 #aiCopyBox{width:100%;min-height:120px;margin-top:8px;font:12px/1.4 ui-monospace,monospace;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:8px}
 
 /* trade bar + paper trading */
-.trade{display:grid;gap:10px}
+.trade{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 .tbtns{display:grid;grid-template-columns:auto 1fr 1fr;gap:8px;align-items:stretch}
 .stake{display:flex;align-items:center;gap:4px;padding:0 10px;border-radius:12px;background:var(--inner);border:1px solid var(--edge);font-weight:700}
 .stake input{width:64px;border:0;background:transparent;color:var(--ink);font:inherit;font-size:16px;font-weight:700;outline:none;padding:10px 0}
@@ -472,11 +472,14 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
 
 .ctx{margin-top:10px}.ctx div{font-size:12.5px;padding:7px 10px}.ctx b{font-weight:600;text-align:right}
 .ctx div.warn{background:color-mix(in srgb,var(--warn) 14%,transparent)}
-.ptfold>summary{list-style:none;display:flex;align-items:center;gap:7px}
+.ptfold>summary{list-style:none;display:flex;align-items:center;gap:7px;min-width:0}.ptfold>summary>span:first-child{flex:none}
 .ptfold>summary::-webkit-details-marker{display:none}
 .ptfold>summary::before{content:"";flex:none;border-left:5px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s}
 .ptfold[open]>summary::before{transform:rotate(90deg)}
 .ptfold+.ptfold{margin-top:-2px}
+.abgrid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;align-items:center;margin-top:10px;font-size:14px}
+.abgrid .abon{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.abl{color:var(--mute);font-weight:500}.abc{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.abc>span{white-space:nowrap}.abc>.abw{white-space:normal;flex:1 1 0;min-width:5em;line-height:1.2}
+#abBox .abgrid input[type=number]{width:58px;text-align:center}#abBox .abgrid select{min-width:0;max-width:100%}
 .absum{margin-left:auto;font-weight:500;font-size:12px;padding:2px 9px;border-radius:99px;background:var(--inner);max-width:65%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .absum.on{color:var(--up);background:color-mix(in srgb,var(--up) 14%,transparent)}
 .battrow{flex-basis:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--mute)}.battrow[hidden]{display:none}
@@ -549,14 +552,13 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
           <button class="pbuy dn" id="ptDn">Buy Down<small id="ptDnS">--</small></button>
         </div>
         <details id="abBox" class="ptfold"><summary><span>Auto-buy</span><span class="absum" id="abSum">Off</span></summary>
-          <div class="orow abrow"><label class="abon"><input type="checkbox" id="abOn"> Auto-buy</label>
-            <select id="abSide" aria-label="Which side to auto-buy"><option value="lead">the leader</option><option value="Up">Up</option><option value="Down">Down</option></select></div>
-          <div class="orow abrow"><span class="nw">between <input type="number" id="abPct" min="51" max="99" step="1" inputmode="numeric" aria-label="Lowest odds to buy at, percent">%</span>
-            <span class="nw">and <input type="number" id="abMax" min="51" max="99" step="1" inputmode="numeric" aria-label="Highest odds to buy at, percent">%,</span>
-            <span class="nw">with <input type="number" id="abMin" min="1" max="15" step="1" inputmode="numeric" aria-label="Most minutes left"></span>
-            <span class="nw">to <input type="number" id="abLo" min="0" max="14" step="1" inputmode="numeric" aria-label="Fewest minutes left"> min left</span></div>
-          <div class="orow abrow"><span class="nw">and Bitcoin at least $<input type="number" id="abGap" min="0" max="5000" step="1" inputmode="numeric" placeholder="0" aria-label="Minimum dollars ahead of the price to beat"></span> <span class="nw">past the price to beat</span></div>
-          <div class="hint">Once per window, at your paper stake, the first moment that side’s Polymarket odds are inside your range. Set the top to 99% for no upper limit, and the time to 0 to allow right up to the close. The $ cushion skips the buy while Bitcoin is that close to the price to beat (on the side you’re buying), and keeps checking; 0 turns it off. It fills like a normal paper order: 1–2 seconds later, against the real order book.</div>
+          <div class="abgrid">
+            <label class="abon"><input type="checkbox" id="abOn"> On</label><span class="abc">buy <select id="abSide" aria-label="Which side to auto-buy"><option value="lead">the leader</option><option value="Up">Up</option><option value="Down">Down</option></select></span>
+            <span class="abl">Odds</span><span class="abc"><input type="number" id="abPct" min="51" max="99" step="1" inputmode="numeric" aria-label="Lowest odds to buy at, percent"><span>% to</span><input type="number" id="abMax" min="51" max="99" step="1" inputmode="numeric" aria-label="Highest odds to buy at, percent"><span>%</span></span>
+            <span class="abl">Time left</span><span class="abc"><input type="number" id="abMin" min="1" max="15" step="1" inputmode="numeric" aria-label="Most minutes left"><span>to</span><input type="number" id="abLo" min="0" max="14" step="1" inputmode="numeric" aria-label="Fewest minutes left"><span>min</span></span>
+            <span class="abl">Cushion</span><span class="abc"><span>$</span><input type="number" id="abGap" min="0" max="5000" step="1" inputmode="numeric" placeholder="0" aria-label="Minimum dollars ahead of the price to beat"><span class="abw">past the price to beat</span></span>
+          </div>
+          <div class="hint">Buys once per window, at your paper stake, the first moment the odds, time left and cushion all match. 99% means no upper limit, 0 min means right up to the close, and a $0 cushion turns that check off. Fills 1–2 seconds later against the real order book.</div>
           <div class="hint" id="abStat" hidden></div>
           <details class="src" id="abLogBox" hidden><summary>Checker log</summary><div class="ai-log" id="abLog"></div></details>
         </details>
