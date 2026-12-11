@@ -101,7 +101,7 @@ a{color:var(--acc)}
     <span class="l">Loss limit</span><span class="c"><span>$</span><input type="number" id="loss" min="0" max="100000" inputmode="decimal"><span class="w">per day</span></span>
   </div>
   <div class="warnbox" id="cfgWarn"></div>
-  <div class="hint">One real order per window, the first moment the odds, time left and cushion all match. It's a limit order that fills right away or cancels, and it never pays more than 2¢ above the current ask or 2¢ above your top %. If it doesn't fill it tries up to 3 times. The loss limit counts trades that haven't settled yet as lost, and stops new orders for the rest of the day once the next one could go past it.</div>
+  <div class="hint">One real order per window, the first moment the odds, time left and cushion all match. It's a limit order that fills right away or cancels, and it never pays more than 2¢ above the current ask or 2¢ above your top %. If it doesn't fill it tries up to 3 times. If an order's result is ever unclear (lost connection, server error), it never sends another one that window. The loss limit counts trades that haven't settled yet as lost, and stops new orders for the rest of the day once the next one could go past it.</div>
 </section>
 
 <section class="card">
@@ -193,9 +193,16 @@ function fillForm(r){
   if (r.max >= 97) w.push('Buying at 97%+ risks a lot to win a little: one loss wipes out many wins.');
   $('#cfgWarn').textContent = w.join(' ');
 }
+let pending = null;
+function armAsk(r){
+  pending = r;
+  $('#armRule').textContent = r.txt + (r.sl > 0 || r.bsOn || r.tp > 0 ? '. Auto-sell: ' + [r.sl > 0 && `stop at ${r.sl}¢`, r.bsOn && `Bitcoin stop at $${r.bs}`, r.tp > 0 && `take profit at ${r.tp}¢`].filter(Boolean).join(', ') : '. No auto-sell'); $('#armStake').textContent = money(r.stake); $('#armLoss').textContent = r.loss > 0 ? money(r.loss) : 'no limit (not recommended)';
+  $('#armModal').classList.add('show');
+}
 function save(r){
   const res = N ? N.setCfg(JSON.stringify(r)) : 'ok';
-  if (res !== 'ok') { flash(res); r.on = false; }
+  if (res === 'confirm') { armAsk(r); fillForm(cfg); return; } // more real money at stake: confirm first
+  if (res !== 'ok') { flash(res); fillForm(cfg); return; }        // not saved: keep showing what is really running
   cfg = r; fillForm(cfg);
 }
 for (const id of ['side', 'pct', 'max', 'min', 'lo', 'gap', 'stake', 'loss', 'sl', 'tp', 'bsOn', 'bs', 'watch', 'noLast', 'jumpOn', 'jumpAmt', 'jumpSec']) $('#' + id).addEventListener('change', () => save(readForm()));
@@ -206,11 +213,10 @@ $('#on').addEventListener('change', e => {
   const r = readForm();
   if (r.watch) { save(Object.assign(r, {on: true})); return; }
   if (!st.keys) { flash('Add your Polymarket US API key first (below), or turn on Watch only.'); return; }
-  $('#armRule').textContent = r.txt + (r.sl > 0 || r.bsOn || r.tp > 0 ? '. Auto-sell: ' + [r.sl > 0 && `stop at ${r.sl}¢`, r.bsOn && `Bitcoin stop at $${r.bs}`, r.tp > 0 && `take profit at ${r.tp}¢`].filter(Boolean).join(', ') : '. No auto-sell'); $('#armStake').textContent = money(r.stake); $('#armLoss').textContent = r.loss > 0 ? money(r.loss) : 'no limit (not recommended)';
-  $('#armModal').classList.add('show');
+  armAsk(Object.assign(r, {on: true}));
 });
-$('#armNo').onclick = () => $('#armModal').classList.remove('show');
-$('#armYes').onclick = () => { $('#armModal').classList.remove('show'); save(Object.assign(readForm(), {on: true})); };
+$('#armNo').onclick = () => { $('#armModal').classList.remove('show'); pending = null; fillForm(cfg); };
+$('#armYes').onclick = () => { $('#armModal').classList.remove('show'); const r = pending || readForm(); pending = null; save(Object.assign(r, {on: true, ok: true})); };
 $('#stopBtn').onclick = () => { $('#stopBtn').textContent = 'Stopping…'; cfg.on = false; fillForm(cfg); N && N.stopAll(); };
 $('#saveBtn').onclick = () => {
   const res = N ? N.saveKeys($('#kid').value, $('#ksec').value) : 'ok';
@@ -258,7 +264,7 @@ function render(){
   const tr = all.filter(t => !t.sim), sims = all.filter(t => t.sim);
   let spent = 0, back = 0, open = 0;
   for (const t of tr) { spent += t.cost + (t.fee || 0); if (t.payout != null) back += t.payout; else open++; }
-  const settledPnl = tr.filter(t => t.payout != null).reduce((a, t) => a + t.payout - t.cost - (t.fee || 0), 0);
+  const settledPnl = tr.filter(t => t.payout != null && !t.unknown).reduce((a, t) => a + t.payout - t.cost - (t.fee || 0), 0);
   const simPnl = sims.filter(t => t.payout != null).reduce((a, t) => a + t.payout - t.cost, 0), simOpen = sims.filter(t => t.payout == null).length;
   $('#todaySum').textContent = (tr.length ? `${tr.length} trade${tr.length > 1 ? 's' : ''} · ${money(settledPnl)}${open ? ` · ${open} open` : ''}` : 'No real trades yet')
     + (sims.length ? ` · watch-only ${sims.length}: ${money(simPnl)}${simOpen ? `, ${simOpen} open` : ''}` : '');
@@ -268,6 +274,9 @@ function render(){
   $('#trades').innerHTML = all.slice(0, 30).map(t => {
     const time = new Date(t.w * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
     const pnl = t.payout != null ? t.payout - t.cost - (t.fee || 0) : null;
+    if (t.unknown) return `<div class="trade"><span class="tag ${t.side === 'Up' ? 'u' : 'd'}">${t.side}</span>
+      <span>Order result unknown: check Polymarket<br><span class="mute small">${time} window · ${money(t.cost)} counted toward your loss limit</span></span>
+      <span class="res mute">check</span></div>`;
     return `<div class="trade${t.sim ? ' sim' : ''}"><span class="tag ${t.side === 'Up' ? 'u' : 'd'}">${t.sim ? 'watch · ' : ''}${t.side}</span>
       <span>${Math.round(t.qty)} at ${cents(t.px)} · ${money(t.cost)}${t.sold ? `<br><span class="small">sold ${Math.round(t.sold)} at ${cents(t.sellPx)}${t.exitWhy ? ' · ' + t.exitWhy.split(':')[0] : ''}</span>` : ''}<br><span class="mute small">${time} window · ${mmss(t.left || 0)} left</span></span>
       <span class="res ${pnl == null ? 'mute' : pnl >= 0 ? 'up' : 'down'}">${pnl == null ? 'open' : (pnl >= 0 ? '+' : '') + money(pnl)}</span></div>`;

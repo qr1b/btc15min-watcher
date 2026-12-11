@@ -24,7 +24,20 @@ import java.util.UUID;
 final class Api {
     static String GATEWAY = "https://gateway.polymarket.us";
     static String API = "https://api.polymarket.us";
+    static String GAMMA = "https://gamma-api.polymarket.com";
     static final String API_HOST = "api.polymarket.us";
+
+    static {
+        // No pooled keep-alive connections: Android's HTTP stack can silently resend a request
+        // (an order!) when a reused connection turns out to be stale. A fresh connection each time is safer.
+        System.setProperty("http.keepAlive", "false");
+    }
+
+    /** Phone clock minus Polymarket's clock, learned from the trading API's Date header (0 when within 3 s). */
+    static volatile long clockOffset = 0;
+
+    /** Time on Polymarket's clock: window timing and request signatures use this, not the raw phone clock. */
+    static long now() { return System.currentTimeMillis() + clockOffset; }
 
     /** An HTTP error with the server's status and message. */
     static final class HttpError extends IOException {
@@ -52,7 +65,7 @@ final class Api {
 
     /** Auth headers for a request; path is the request path without the query string. */
     static String[][] authHeaders(String keyId, byte[] seed, String method, String path) {
-        String ts = Long.toString(System.currentTimeMillis());
+        String ts = Long.toString(now());
         return new String[][]{
             {"X-PM-Access-Key", keyId},
             {"X-PM-Timestamp", ts},
@@ -87,7 +100,9 @@ final class Api {
                 c.setRequestProperty("Content-Type", "application/json");
                 try (OutputStream o = c.getOutputStream()) { o.write(body.getBytes(StandardCharsets.UTF_8)); }
             }
+            long sentAt = System.currentTimeMillis();
             int code = c.getResponseCode();
+            if (headers != null) learnClock(c.getHeaderFieldDate("Date", 0), sentAt);
             InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
             String text = in == null ? "" : readAll(in);
             if (code >= 400) {
@@ -100,6 +115,13 @@ final class Api {
         } finally {
             c.disconnect();
         }
+    }
+
+    /** Date has 1 s resolution: only correct the clock when the phone is more than 3 s off. */
+    private static void learnClock(long serverMs, long sentAt) {
+        if (serverMs <= 0) return;
+        long local = (sentAt + System.currentTimeMillis()) / 2, diff = serverMs + 500 - local;
+        clockOffset = Math.abs(diff) > 3000 && Math.abs(diff) < 24 * 3600 * 1000L ? diff : 0;
     }
 
     private static String readAll(InputStream in) throws IOException {

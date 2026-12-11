@@ -100,9 +100,21 @@ public class MainActivity extends Activity {
         public String setCfg(String json) {
             try {
                 JSONObject c = new JSONObject(json);
-                if (c.optBoolean("on") && !c.optBoolean("watch") && !Keys.has(app)) return "Add your Polymarket US API key first, or turn on Watch only.";
+                boolean ok = c.optBoolean("ok", false);
+                c.put("ok", false);
                 JSONObject old = Engine.cfg(app);
-                Engine.prefs(app).edit().putString("cfg", c.toString()).apply();
+                if (c.optBoolean("on") && !c.optBoolean("watch")) {
+                    if (!Keys.has(app)) return "Add your Polymarket US API key first, or turn on Watch only.";
+                    double stake = c.optDouble("stake", 0), loss = c.optDouble("loss", 0);
+                    if (!(stake >= 1) || stake > 10000) return "Set a stake between $1 and $10,000.";
+                    if (!(loss > 0)) return "Set a daily loss limit before trading real money.";
+                    if (loss < stake) return "Your daily loss limit is lower than your stake, so it could never trade. Raise the limit or lower the stake.";
+                    // Real money with more at stake than what was last confirmed needs the confirm screen again
+                    boolean riskier = !old.optBoolean("on") || old.optBoolean("watch")
+                        || stake > old.optDouble("stake", 0) + 1e-9 || loss > old.optDouble("loss", 0) + 1e-9;
+                    if (riskier && !ok) return "confirm";
+                }
+                Engine.prefs(app).edit().putString("cfg", c.toString()).commit();
                 if (c.optBoolean("on") != old.optBoolean("on")) Engine.log(app, c.optBoolean("on") ? "ARMED: " + c.optString("txt") : "turned off");
                 Engine.sync(app);
                 return "ok";

@@ -33,13 +33,16 @@ final class Engine {
     private static final int MAX_ATTEMPTS = 3;
 
     private static Thread loop;
-    private static volatile boolean running;
+    private static volatile int gen = 0;
+    /** Held while deciding to buy or sell, so the live feed and the poller can't both place an order. */
+    private static final Object DECIDE = new Object();
 
     // this window's market
     private static long mW = 0, mTry = 0;
     private static String upSlug, dnSlug, mTitle = "", mNote = "";
     private static boolean single, longIsUp = true;
-    private static final Map<String, double[]> books = new HashMap<>(); // slug -> {bid, ask, last}
+    private static final Map<String, double[]> books = new HashMap<>(); // slug -> {bid, ask, last, updatedMs}
+    private static final long STALE_MS = 5000;
     private static volatile long feedAt = 0, pollAt = 0, openedAt = 0;
     private static volatile String src = "";
     private static MiniWs oddsWs;
@@ -50,11 +53,16 @@ final class Engine {
     private static volatile double clPx = 0;
     private static volatile long clAt = 0;
     private static final Map<Long, Double> clStart = new HashMap<>();
-    private static volatile long ptbW = 0, ptbTry = 0;
+    private static volatile long ptbW = 0;
     private static volatile double ptbV = 0;
     private static volatile String ptbSrc = "";
     private static final java.util.ArrayDeque<double[]> clHist = new java.util.ArrayDeque<>(); // {receivedMs, price}
     private static volatile long jumpLogAt = 0;
+
+    // the same window on Polymarket's main (international) site: a check that Up really is Up here
+    private static volatile long intlW = 0, intlAt = 0, gammaAt = 0, sideLogW = 0;
+    private static volatile double intlUp = Double.NaN;
+    private static volatile boolean mapGuess = false; // true when the Up side was assumed, not read from the market
 
     // per-window order state
     private static volatile long attemptsW = 0, retryAt = 0, waitLogW = 0, capLogW = 0, lossLogDay = 0, balLogW = 0;
@@ -62,7 +70,7 @@ final class Engine {
     private static volatile boolean busy = false, selling = false;
     private static volatile String exitId = "";
     private static volatile int exitTries = 0;
-    private static volatile long exitRetryAt = 0, exitLogAt = 0;
+    private static volatile long exitRetryAt = 0, exitLogAt = 0, stopSeenAt = 0;
 
     // account
     private static volatile double balance = Double.NaN;
@@ -93,13 +101,13 @@ final class Engine {
 
     static synchronized void startLoop(Context app) {
         if (loop != null) return;
-        running = true;
-        loop = new Thread(() -> run(app), "trader");
+        final int my = ++gen;
+        loop = new Thread(() -> run(app, my), "trader");
         loop.start();
     }
 
     static synchronized void stopLoop() {
-        running = false;
+        gen++;
         if (loop != null) loop.interrupt();
         loop = null;
         closeOdds();
@@ -124,9 +132,10 @@ final class Engine {
     private static String cents(double p) { return String.format(Locale.US, "%.0f¢", p * 100); }
 
     // ---------- main loop ----------
-    private static void run(Context app) {
+    private static void run(Context app, int my) {
         log(app, "auto-trader started");
-        while (running) {
+        recoverInflight(app);
+        while (gen == my) {
             long wait = 1000;
             try { wait = step(app); }
             catch (InterruptedException e) { return; }
@@ -142,7 +151,7 @@ final class Engine {
     private static long step(Context app) throws Exception {
         JSONObject c = cfg(app);
         if (!c.optBoolean("on", false) || !(Keys.has(app) || c.optBoolean("watch", false))) { closeOdds(); return 5000; }
-        long now = System.currentTimeMillis(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
+        long now = Api.now(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
         double left = (start + WINDOW_MS - now) / 1000.0;
         ensureChainlink(app);
         if (now - settleAt > 20000) { settleAt = now; settleTrades(app); }
@@ -170,7 +179,7 @@ final class Engine {
             mTry = now;
             findMarket(app, w);
         }
-        if ((c.optDouble("gap", 0) > 0 || c.optBoolean("bsOn", false)) && ptbW != w && now - ptbTry > 10000) { ptbTry = now; loadPtb(app, w); }
+        if (now - gammaAt > (ptbW == w && intlW == w ? 20000 : 8000)) { gammaAt = now; loadGamma(app, w); }
         if (oddsWs == null || (!oddsWs.open && now - openedAt > 8000)) { openedAt = now; openOdds(app); }
         if (now - feedAt > 3000 && now - pollAt > 900) { // live feed quiet: poll best bid/ask instead
             pollAt = now;
@@ -227,12 +236,14 @@ final class Engine {
         String note;
         synchronized (Engine.class) {
             books.clear();
+            mapGuess = false;
             if (up != null && dn != null) { upSlug = up; dnSlug = dn; single = false; note = "Up: " + up + " · Down: " + dn; }
             else if (open == 1 || up != null || dn != null) {
                 single = true;
                 if (up != null) { upSlug = up; longIsUp = true; note = "one market " + up + " (Yes/long = Up)"; }
                 else if (dn != null) { upSlug = dn; longIsUp = false; note = "one market " + dn + " (Yes/long = Down)"; }
                 else { upSlug = only; longIsUp = true; note = "one market " + only + " (outcome \"" + onlyOut + "\", taking Yes/long = Up)"; }
+                mapGuess = up == null && dn == null;
                 dnSlug = null;
             } else throw new Exception("couldn't tell which market is Up in " + ev.optString("slug"));
             mW = w; mTitle = ev.optString("title"); mNote = note; feedAt = 0;
@@ -249,8 +260,10 @@ final class Engine {
         if (e.optBoolean("closed", false)) return false;
         long st = parseTime(e.optString("startTime", e.optString("startDate", ""))), en = parseTime(e.optString("endTime", e.optString("endDate", "")));
         if (en > 0 && Math.abs(en - (w + 900)) > 90) return false;
-        if (st > 0) return Math.abs(st - w) <= 90;
-        return en > 0 && (t.contains("15") || t.contains("fifteen"));
+        if (st > 0 && Math.abs(st - w) > 90) return false;
+        if (en > 0 && st > 0) return true;
+        // only one of the times known: the title must also say 15 minutes (an hourly market can start or end at the same moment)
+        return (en > 0 || st > 0) && (t.contains("15") || t.contains("fifteen"));
     }
 
     private static long parseTime(String s) {
@@ -284,7 +297,7 @@ final class Engine {
                     JSONObject d = j.optJSONObject("marketDataLite");
                     if (d == null) { JSONObject full = j.optJSONObject("marketData"); if (full != null) d = full; }
                     if (d == null) continue;
-                    if (applyQuote(d)) { feedAt = System.currentTimeMillis(); if (!"live".equals(src)) src = "live"; evaluate(app); }
+                    if (applyQuote(d)) { feedAt = Api.now(); if (!"live".equals(src)) src = "live"; evaluate(app); }
                 }
                 if (oddsWs == s) log(app, "live prices closed");
             } catch (Exception e) {
@@ -299,7 +312,7 @@ final class Engine {
     private static synchronized boolean applyQuote(JSONObject d) {
         String slug = d.optString("marketSlug");
         if (slug.isEmpty() || !(slug.equals(upSlug) || slug.equals(dnSlug))) return false;
-        double[] q = books.get(slug); if (q == null) { q = new double[]{Double.NaN, Double.NaN, Double.NaN}; books.put(slug, q); }
+        double[] q = books.get(slug); if (q == null) { q = new double[]{Double.NaN, Double.NaN, Double.NaN, 0}; books.put(slug, q); }
         if (d.has("bestBid") || d.has("bestAsk")) {
             q[0] = d.isNull("bestBid") ? Double.NaN : Api.amt(d.opt("bestBid"));
             q[1] = d.isNull("bestAsk") ? Double.NaN : Api.amt(d.opt("bestAsk"));
@@ -310,6 +323,7 @@ final class Engine {
         double lt = d.has("lastTradePx") ? Api.amt(d.opt("lastTradePx")) : Double.NaN;
         if (Double.isNaN(lt) && d.optJSONObject("stats") != null) lt = Api.amt(d.optJSONObject("stats").opt("lastTradePx"));
         if (!Double.isNaN(lt) && lt > 0) q[2] = lt;
+        q[3] = Api.now();
         return true;
     }
 
@@ -330,6 +344,7 @@ final class Engine {
             try {
                 JSONObject r = new JSONObject(Api.pub("/v1/markets/" + URLEncoder.encode(slug, "UTF-8") + "/bbo"));
                 JSONObject d = r.optJSONObject("marketData");
+                if (d == null && (r.has("bestBid") || r.has("bestAsk"))) d = r;
                 if (d != null) { if (!d.has("marketSlug")) d.put("marketSlug", slug); applyQuote(d); }
             } catch (Exception ignored) { }
         }
@@ -343,6 +358,18 @@ final class Engine {
         if (!Double.isNaN(lt) && lt > 0) return lt;
         if (!Double.isNaN(a) && !Double.isNaN(b)) return (a + b) / 2;
         return Double.NaN;
+    }
+
+    /** Age in ms of the oldest price this window's decision uses (Long.MAX_VALUE if missing). */
+    private static synchronized long quoteAge() {
+        long t = Long.MAX_VALUE;
+        for (String slug : new String[]{upSlug, dnSlug}) {
+            if (slug == null) continue;
+            double[] q = books.get(slug);
+            if (q == null || q[3] <= 0) return Long.MAX_VALUE;
+            t = Math.min(t, (long) q[3]);
+        }
+        return t == Long.MAX_VALUE ? t : Api.now() - t;
     }
 
     /** {upMid, dnMid, upAsk, dnAsk, upBid, dnBid} in side terms (0..1). */
@@ -363,7 +390,7 @@ final class Engine {
 
     // ---------- Chainlink price (for the cushion) ----------
     private static void ensureChainlink(Context app) {
-        long now = System.currentTimeMillis();
+        long now = Api.now();
         if (clWs != null && (clWs.open || now - clOpenedAt < 8000)) return;
         clOpenedAt = now;
         final MiniWs s = new MiniWs();
@@ -382,8 +409,8 @@ final class Engine {
                     if (!pl.optString("symbol", "btc").toLowerCase(Locale.US).contains("btc")) continue;
                     double p = pl.optDouble("value", pl.optDouble("price", 0));
                     if (!(p > 0)) continue;
-                    long ts = pl.optLong("timestamp", System.currentTimeMillis());
-                    clPx = p; clAt = System.currentTimeMillis();
+                    long ts = pl.optLong("timestamp", Api.now());
+                    clPx = p; clAt = Api.now();
                     synchronized (clHist) { clHist.addLast(new double[]{clAt, p}); while (!clHist.isEmpty() && clAt - clHist.peekFirst()[0] > 10 * 60 * 1000) clHist.removeFirst(); }
                     long w = ts / WINDOW_MS * WINDOW_MS / 1000;
                     if (ts - w * 1000 <= 3000) synchronized (clStart) { if (!clStart.containsKey(w)) { clStart.put(w, p); if (clStart.size() > 8) clStart.remove(java.util.Collections.min(clStart.keySet())); } }
@@ -394,24 +421,42 @@ final class Engine {
         }, "trader-chainlink").start();
     }
 
-    /** Polymarket's official price to beat (same Chainlink window start), or the start price we saw ourselves. */
-    private static void loadPtb(Context app, long w) {
+    /**
+     * From Polymarket's main site, the same 15-minute window: the official price to beat, and its Up odds
+     * (used to check that what this app reads as Up on Polymarket US really is Up).
+     */
+    private static void loadGamma(Context app, long w) {
         try {
-            JSONArray ev = new JSONArray(Api.get("https://gamma-api.polymarket.com/events?slug=btc-updown-15m-" + w));
+            JSONArray ev = new JSONArray(Api.get(Api.GAMMA + "/events?slug=btc-updown-15m-" + w));
             if (ev.length() > 0) {
-                Object md = ev.getJSONObject(0).opt("eventMetadata");
+                JSONObject e = ev.getJSONObject(0);
+                Object md = e.opt("eventMetadata");
                 if (md instanceof String) md = new JSONObject((String) md);
                 double v = md instanceof JSONObject ? ((JSONObject) md).optDouble("priceToBeat", 0) : 0;
-                if (v > 0) { ptbV = v; ptbW = w; ptbSrc = "official"; return; }
+                if (v > 0) { ptbV = v; ptbW = w; ptbSrc = "official"; }
+                JSONArray ms = e.optJSONArray("markets");
+                JSONObject m = ms == null || ms.length() == 0 ? null : ms.getJSONObject(0);
+                if (m != null) {
+                    JSONArray outs = jarr(m.opt("outcomes")), pxs = jarr(m.opt("outcomePrices"));
+                    for (int i = 0; outs != null && pxs != null && i < outs.length() && i < pxs.length(); i++) {
+                        if (!"up".equalsIgnoreCase(outs.optString(i))) continue;
+                        double up = Double.parseDouble(pxs.optString(i));
+                        if (up >= 0 && up <= 1) { intlUp = up; intlAt = Api.now(); intlW = w; }
+                    }
+                }
             }
         } catch (Exception ignored) { }
-        Double own; synchronized (clStart) { own = clStart.get(w); }
-        if (own != null) { ptbV = own; ptbW = w; ptbSrc = "chainlink"; }
+        if (ptbW != w) { Double own; synchronized (clStart) { own = clStart.get(w); } if (own != null) { ptbV = own; ptbW = w; ptbSrc = "chainlink"; } }
+    }
+
+    private static JSONArray jarr(Object o) {
+        if (o instanceof JSONArray) return (JSONArray) o;
+        try { return o instanceof String ? new JSONArray((String) o) : null; } catch (Exception e) { return null; }
     }
 
     /** How far Bitcoin ranged (high minus low) over the last sec seconds, or NaN without enough history. */
     static double moveIn(int sec) {
-        long now = System.currentTimeMillis(), from = now - sec * 1000L;
+        long now = Api.now(), from = now - sec * 1000L;
         double hi = Double.NEGATIVE_INFINITY, lo = Double.POSITIVE_INFINITY, last = 0;
         boolean covered = false;
         synchronized (clHist) {
@@ -429,25 +474,33 @@ final class Engine {
 
     // ---------- the rule ----------
     private static void evaluate(Context app) {
+        // the live feed thread and the poller both call this: one decision at a time
+        synchronized (DECIDE) { decide(app); }
+    }
+
+    private static void decide(Context app) {
         JSONObject c = cfg(app);
         if (!c.optBoolean("on", false)) return;
-        long now = System.currentTimeMillis(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
+        long now = Api.now(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
         if (w != mW) return;
         double left = (start + WINDOW_MS - now) / 1000.0;
         double[] o = odds();
         if (o == null) return;
-        lUp = o[0]; lDn = o[1]; lUpAsk = o[2]; lDnAsk = o[3]; lAt = now;
-        if (hasExits(c)) checkExit(app, c, o, w, left);
-        if (now - statAt > 3000 && !Double.isNaN(o[0])) {
+        boolean fresh = quoteAge() <= STALE_MS;
+        if (fresh) { lUp = o[0]; lDn = o[1]; lUpAsk = o[2]; lDnAsk = o[3]; lAt = now; }
+        if (fresh && now - statAt > 3000 && !Double.isNaN(o[0])) {
             statAt = now;
             TraderService.show("Auto-trader watching · " + ("live".equals(src) ? "live prices" : "polling"),
                 String.format(Locale.US, "Up %.0f%% · Down %.0f%% · %s left · %s", o[0] * 100, o[1] * 100, mmss(left), c.optString("txt", "")));
         }
+        if (!fresh) return; // never buy or sell on old prices
+        SharedPreferences p = prefs(app);
+        if (busy || selling || p.contains("inflight")) return; // an order is being sent
+        if (hasExits(c)) { checkExit(app, c, o, w, left); if (selling) return; }
         if (Double.isNaN(o[0]) || Double.isNaN(o[1])) return;
         int hi = c.optInt("min", 3), lo = Math.max(0, Math.min(c.optInt("lo", 0), hi - 1));
         if (left > hi * 60 || left < Math.max(noLast(c), lo * 60)) return;
-        SharedPreferences p = prefs(app);
-        if (busy || p.getLong("done", 0) == w) return;
+        if (p.getLong("done", 0) == w) return;
         if (attemptsW != w) { attemptsW = w; attempts = 0; retryAt = 0; }
         if (now < retryAt) return;
         String rule = c.optString("side", "lead");
@@ -479,34 +532,58 @@ final class Engine {
                 return;
             }
         }
+        // Safety check on which market is Up: Polymarket's main site runs the same 15-minute market.
+        // If its Up odds are far from what we read as Up here, the sides may be mixed up: don't trade.
+        if (intlW == w && now - intlAt < 60000) {
+            if (Math.abs(o[0] - intlUp) > 0.25) {
+                if (sideLogW != w) {
+                    sideLogW = w;
+                    String m = String.format(Locale.US, "Up reads %.0f%% here but %.0f%% on Polymarket's main market: the Up/Down sides may be mixed up, not trading this window", o[0] * 100, intlUp * 100);
+                    log(app, m); notify(app, "Auto-trader skipped a window", m);
+                }
+                return;
+            }
+        } else if (mapGuess) {
+            if (sideLogW != -w) { sideLogW = -w; log(app, "odds in range, waiting to confirm which side is Up (checking against Polymarket's main market)"); }
+            return;
+        }
         double cap = Math.min(0.99, c.optDouble("max", 99) / 100 + 0.02);
         if (Double.isNaN(ask) || ask <= 0 || ask > cap) {
             if (capLogW != w) { capLogW = w; log(app, String.format(Locale.US, "%s odds in range but the ask (%s) is above your cap (%s), still checking", side, Double.isNaN(ask) ? "none" : cents(ask), cents(cap))); }
             return;
         }
         double stake = c.optDouble("stake", 5);
-        // daily loss limit
+        if (!(stake >= 1)) return;
+        // daily loss limit (with room for fees)
         double limit = c.optDouble("loss", 0);
+        boolean watch = c.optBoolean("watch", false);
+        if (!watch && !(limit > 0)) {
+            if (lossLogDay != -1) { lossLogDay = -1; log(app, "no daily loss limit set, not trading real money"); }
+            return;
+        }
         if (limit > 0) {
             double lost = lossToday(app);
-            if (lost + stake > limit + 1e-9) {
+            if (lost + stake * 1.02 + 0.05 > limit + 1e-9) {
                 long day = dayKey(now);
                 if (lossLogDay != day) { lossLogDay = day; log(app, String.format(Locale.US, "daily loss limit: %s lost or at risk today, limit %s, no more orders today", money(lost), money(limit))); notify(app, "Auto-trader paused for today", "Daily loss limit reached (" + money(limit) + ")."); }
                 return;
             }
         }
-        if (!c.optBoolean("watch", false) && !Double.isNaN(balance) && balance < stake) {
+        if (!watch && !Double.isNaN(balance) && balance < stake) {
             if (balLogW != w) { balLogW = w; log(app, "not enough buying power (" + money(balance) + ") for a " + money(stake) + " order"); }
             refreshBalanceAsync(app);
             return;
         }
+        Object[] lg = leg(side);
+        if (lg[0] == null) return;
         busy = true;
         attempts++;
         log(app, String.format(Locale.US, "rule met: %s at %.1f%% with %s left (%s prices)%s", side, pm, mmss(left), src,
             Double.isNaN(ahead) ? "" : String.format(Locale.US, ", $%.0f past the price to beat", ahead)));
-        final String fs = side; final double fask = ask, fcap = cap, fpm = pm;
+        final String fs = side, slug = (String) lg[0]; final boolean buyLong = (Boolean) lg[1];
+        final double fask = ask, fcap = cap, fpm = pm;
         new Thread(() -> {
-            try { place(app, c, fs, fask, fcap, fpm, w, start); }
+            try { place(app, c, fs, slug, buyLong, fask, fcap, fpm, w, start); }
             catch (Exception e) { log(app, "order problem: " + e.getMessage()); }
             finally { busy = false; }
         }, "trader-order").start();
@@ -515,6 +592,7 @@ final class Engine {
     /** Order body: limit, immediate-or-cancel. Price is always the Yes/long price (Polymarket US rule). */
     static JSONObject orderBody(String slug, boolean buyLong, double limitSidePx, int qty) throws Exception {
         double longPx = buyLong ? Math.floor(limitSidePx * 100 + 1e-6) / 100 : Math.ceil((1 - limitSidePx) * 100 - 1e-6) / 100;
+        longPx = Math.max(0.01, Math.min(0.99, longPx));
         return new JSONObject()
             .put("marketSlug", slug)
             .put("intent", buyLong ? "ORDER_INTENT_BUY_LONG" : "ORDER_INTENT_BUY_SHORT")
@@ -532,26 +610,50 @@ final class Engine {
         return new Object[]{"Up".equals(side) ? upSlug : dnSlug, true};
     }
 
-    private static void place(Context app, JSONObject c, String side, double ask, double cap, double pm, long w, long start) throws Exception {
+    // ---------- order bookkeeping that survives the app being killed ----------
+    private static void markDone(SharedPreferences p, long w) { p.edit().putLong("done", w).commit(); }
+
+    /** Written to disk before an order is sent and removed once its result is recorded. */
+    private static void setInflight(SharedPreferences p, JSONObject f) { p.edit().putString("inflight", f.toString()).commit(); }
+
+    private static void clearInflight(SharedPreferences p) { p.edit().remove("inflight").commit(); }
+
+    /** If the app was killed while an order was being sent, don't send another: find out what happened. */
+    private static void recoverInflight(Context app) {
+        SharedPreferences p = prefs(app);
+        String s = p.getString("inflight", null);
+        if (s == null) return;
+        try {
+            JSONObject f = new JSONObject(s);
+            if ("sell".equals(f.optString("kind"))) {
+                editTrade(app, f.optString("id"), x -> x.put("exitDone", true));
+                clearInflight(p);
+                log(app, "the app stopped while a sell was being sent; auto-sell is off for that trade, check Polymarket");
+                notify(app, "Auto-trader: check your Polymarket position", "The app stopped while a sell for " + f.optString("side") + " was being sent.");
+            } else {
+                unknownBuy(app, Keys.load(app), p, f, "the app stopped while the order was being sent");
+            }
+        } catch (Exception e) { clearInflight(p); }
+    }
+
+    private static void place(Context app, JSONObject c, String side, String slug, boolean buyLong, double ask, double cap, double pm, long w, long start) throws Exception {
         SharedPreferences p = prefs(app);
         double stake = c.optDouble("stake", 5);
         double limit = Math.min(cap, Math.floor((ask + 0.02) * 100 + 1e-6) / 100);
         int qty = (int) Math.floor(stake / limit + 1e-9);
-        if (qty < 1) { log(app, "stake " + money(stake) + " is less than one contract at " + cents(limit)); p.edit().putLong("done", w).apply(); return; }
-        Object[] lg = leg(side);
-        String slug = (String) lg[0]; boolean buyLong = (Boolean) lg[1];
+        if (qty < 1) { log(app, "stake " + money(stake) + " is less than one contract at " + cents(limit)); markDone(p, w); return; }
         if (c.optBoolean("watch", false)) { // watch-only: record what it would have bought at the ask, place nothing
             Thread.sleep(1000);
-            long leftNow = Math.max(0, Math.round((start + WINDOW_MS - System.currentTimeMillis()) / 1000.0));
+            long leftNow = Math.max(0, Math.round((start + WINDOW_MS - Api.now()) / 1000.0));
             int sq = (int) Math.floor(stake / ask + 1e-9);
             JSONObject t = new JSONObject()
-                .put("id", "w" + System.currentTimeMillis()).put("sim", true)
+                .put("id", "w" + Api.now()).put("sim", true)
                 .put("w", w).put("side", side).put("slug", slug).put("long", buyLong)
                 .put("qty", sq).put("px", ask).put("cost", sq * ask).put("fee", 0)
-                .put("t", System.currentTimeMillis()).put("left", leftNow).put("odds", pm)
+                .put("t", Api.now()).put("left", leftNow).put("odds", pm)
                 .put("rule", c.optString("txt", "")).put("res", JSONObject.NULL).put("payout", JSONObject.NULL);
             addTrade(p, t);
-            p.edit().putLong("done", w).apply();
+            markDone(p, w);
             String msg = String.format(Locale.US, "WATCH-ONLY: would buy %d %s at %s for %s with %s left (no order placed)", sq, side, cents(ask), money(sq * ask), mmss(leftNow));
             log(app, msg);
             notify(app, "Watch-only: would buy " + side + " at " + Math.round(pm) + "%", msg);
@@ -559,35 +661,39 @@ final class Engine {
         }
         Keys.Creds k = Keys.load(app);
         if (k == null) { log(app, "no API key, can't trade"); return; }
+        // last look before sending: STOP pressed or switched to watch-only since the decision
+        JSONObject cur = cfg(app);
+        if (!cur.optBoolean("on", false) || cur.optBoolean("watch", false)) { log(app, "order not sent: auto-trade was turned off"); return; }
         JSONObject body = orderBody(slug, buyLong, limit, qty);
+        JSONObject f = new JSONObject().put("kind", "buy").put("w", w).put("start", start).put("side", side).put("slug", slug)
+            .put("long", buyLong).put("limit", limit).put("stake", stake).put("odds", pm).put("rule", c.optString("txt", "")).put("t", Api.now());
+        setInflight(p, f);
         String reply;
         try {
             reply = Api.auth(k, "POST", "/v1/orders", body);
         } catch (Api.HttpError e) {
+            if (e.code >= 500 || e.code == 408) { unknownBuy(app, k, p, f, "server error " + e.getMessage()); return; }
+            // a 4xx answer means the order was refused: nothing was bought
+            clearInflight(p);
             log(app, "order rejected: " + e.getMessage());
-            if (e.code == 401 || e.code == 403) { p.edit().putLong("done", w).apply(); notify(app, "Auto-trader: key rejected", "Polymarket refused the API key. Check it in the app."); return; }
-            if (attempts >= MAX_ATTEMPTS) { p.edit().putLong("done", w).apply(); log(app, "gave up on this window after " + attempts + " tries"); }
-            else retryAt = System.currentTimeMillis() + 2000;
+            if (e.code == 401 || e.code == 403) { markDone(p, w); notify(app, "Auto-trader: key rejected", "Polymarket refused the API key. Check it in the app."); return; }
+            if (attempts >= MAX_ATTEMPTS) { markDone(p, w); log(app, "gave up on this window after " + attempts + " tries"); }
+            else retryAt = Api.now() + 2000;
             if (attempts == 1) notify(app, "Auto-trader: order rejected", e.getMessage());
             return;
         } catch (Exception e) {
             // reply lost: the order may or may not exist. Never send another one this window.
-            p.edit().putLong("done", w).apply();
-            log(app, "order sent but no reply (" + e.getMessage() + "); not retrying this window, check Polymarket");
-            notify(app, "Auto-trader: check your Polymarket orders", "An order for " + side + " was sent but the reply was lost. It won't retry this window.");
+            unknownBuy(app, k, p, f, "no reply: " + e.getMessage());
             return;
         }
         try {
-            afterBuy(app, c, p, reply, side, slug, buyLong, limit, pm, w, start);
+            afterBuy(app, k, p, f, reply);
         } catch (Exception e) {
-            // the order went through but its reply couldn't be read: never send another one this window
-            p.edit().putLong("done", w).apply();
-            log(app, "order placed but its reply couldn't be read (" + e.getMessage() + "); stopping for this window, check Polymarket");
-            notify(app, "Auto-trader: check your Polymarket orders", "An order for " + side + " went through but its details couldn't be read.");
+            unknownBuy(app, k, p, f, "its result couldn't be read: " + e.getMessage());
         }
     }
 
-    private static void afterBuy(Context app, JSONObject c, SharedPreferences p, String reply, String side, String slug, boolean buyLong, double limit, double pm, long w, long start) throws Exception {
+    private static void afterBuy(Context app, Keys.Creds k, SharedPreferences p, JSONObject f, String reply) throws Exception {
         JSONObject r = new JSONObject(reply);
         JSONArray ex = r.optJSONArray("executions");
         double filled = 0, longNotional = 0, fees = 0;
@@ -600,16 +706,59 @@ final class Engine {
             if (sh > 0 && (type.contains("FILL") || type.isEmpty())) {
                 double px = Api.amt(e.opt("lastPx"));
                 filled += sh; longNotional += sh * px;
-                double f = Api.amt(e.opt("commissionNotionalCollected")); if (!Double.isNaN(f)) fees += f;
+                double fe = Api.amt(e.opt("commissionNotionalCollected")); if (!Double.isNaN(fe)) fees += fe;
+            }
+        }
+        long w = f.getLong("w");
+        double limit = f.getDouble("limit");
+        String oid = r.optString("id", "");
+        if (filled <= 0 && rejected.isEmpty()) {
+            // No fill in the reply. Before ever trying again, ask Polymarket for the order itself:
+            // if it is still working, cancel it; if it filled after all, record that.
+            if (oid.isEmpty()) throw new Exception("no order id in the reply");
+            JSONObject o = orderState(k, oid);
+            if (!finished(o)) {
+                try { Api.auth(k, "POST", "/v1/order/" + URLEncoder.encode(oid, "UTF-8") + "/cancel", new JSONObject().put("marketSlug", f.getString("slug"))); } catch (Exception ignored) { }
+                o = orderState(k, oid);
+                if (!finished(o)) throw new Exception("order " + oid + " still open after cancelling (" + o.optString("state") + ")");
+            }
+            double cum = parseNum(o.opt("cumQuantity"));
+            if (cum > 0) {
+                filled = cum;
+                double avg = Api.amt(o.opt("avgPx"));
+                longNotional = cum * (Double.isNaN(avg) ? (f.getBoolean("long") ? limit : 1 - limit) : avg);
+                double fe = Api.amt(o.opt("commissionNotionalTotalCollected")); if (!Double.isNaN(fe)) fees = fe;
             }
         }
         if (filled <= 0) {
+            clearInflight(p);
             log(app, "order not filled" + (rejected.isEmpty() ? " (no offers at or under " + cents(limit) + ")" : ": " + rejected));
-            if (attempts >= MAX_ATTEMPTS) { p.edit().putLong("done", w).apply(); log(app, "gave up on this window after " + attempts + " tries"); }
-            else retryAt = System.currentTimeMillis() + 2000;
+            if (attempts >= MAX_ATTEMPTS) { markDone(p, w); log(app, "gave up on this window after " + attempts + " tries"); }
+            else retryAt = Api.now() + 2000;
             return;
         }
-        double longAvg = longNotional / filled, sidePx = buyLong ? longAvg : 1 - longAvg;
+        recordBuy(app, p, f, oid.isEmpty() ? "o" + Api.now() : oid, filled, longNotional / filled, fees, "");
+    }
+
+    private static JSONObject orderState(Keys.Creds k, String oid) throws Exception {
+        JSONObject r = new JSONObject(Api.auth(k, "GET", "/v1/order/" + URLEncoder.encode(oid, "UTF-8"), null));
+        JSONObject o = r.optJSONObject("order");
+        if (o == null) throw new Exception("order " + oid + " not in the reply");
+        return o;
+    }
+
+    private static boolean finished(JSONObject o) {
+        String s = o.optString("state");
+        return s.equals("ORDER_STATE_FILLED") || s.equals("ORDER_STATE_CANCELED") || s.equals("ORDER_STATE_EXPIRED") || s.equals("ORDER_STATE_REJECTED");
+    }
+
+    /** Save a filled buy (trade first, then "done", then clear the in-flight marker) and tell the user. */
+    private static void recordBuy(Context app, SharedPreferences p, JSONObject f, String id, double filled, double longAvg, double fees, String note) throws Exception {
+        String side = f.getString("side");
+        boolean buyLong = f.getBoolean("long");
+        double limit = f.getDouble("limit");
+        long w = f.getLong("w"), start = f.optLong("start", w * 1000);
+        double sidePx = buyLong ? longAvg : 1 - longAvg;
         // A fill can't be worse than the limit. If the reported price only fits the limit when read
         // from the other side, the exchange quoted it in side terms: read it that way.
         if (Double.isNaN(sidePx) || sidePx > limit + 0.005) {
@@ -618,20 +767,94 @@ final class Engine {
             else { log(app, "fill price looked wrong (" + longAvg + "), recording it at your limit " + cents(limit)); sidePx = limit; }
         }
         double cost = filled * sidePx;
-        long leftNow = Math.max(0, Math.round((start + WINDOW_MS - System.currentTimeMillis()) / 1000.0));
+        long leftNow = Math.max(0, Math.round((start + WINDOW_MS - Api.now()) / 1000.0));
         JSONObject t = new JSONObject()
-            .put("id", r.optString("id", "o" + System.currentTimeMillis()))
-            .put("w", w).put("side", side).put("slug", slug).put("long", buyLong)
+            .put("id", id)
+            .put("w", w).put("side", side).put("slug", f.getString("slug")).put("long", buyLong)
             .put("qty", filled).put("px", sidePx).put("cost", cost).put("fee", fees)
-            .put("t", System.currentTimeMillis()).put("left", leftNow).put("odds", pm)
-            .put("rule", c.optString("txt", "")).put("res", JSONObject.NULL).put("payout", JSONObject.NULL);
+            .put("t", Api.now()).put("left", leftNow).put("odds", f.optDouble("odds"))
+            .put("rule", f.optString("rule", "")).put("res", JSONObject.NULL).put("payout", JSONObject.NULL);
         addTrade(p, t);
-        p.edit().putLong("done", w).apply();
-        String msg = String.format(Locale.US, "Bought %.0f %s at %s for %s%s with %s left · pays $%.2f if %s wins",
-            filled, side, cents(sidePx), money(cost), fees > 0 ? " + " + money(fees) + " fee" : "", mmss(leftNow), filled, side);
+        markDone(p, w);
+        clearInflight(p);
+        String msg = String.format(Locale.US, "Bought %.0f %s at %s for %s%s with %s left · pays $%.2f if %s wins%s",
+            filled, side, cents(sidePx), money(cost), fees > 0 ? " + " + money(fees) + " fee" : "", mmss(leftNow), filled, side, note);
         log(app, msg);
-        notify(app, "Auto-trader bought " + side + " at " + Math.round(pm) + "%", msg);
+        notify(app, "Auto-trader bought " + side + " at " + Math.round(f.optDouble("odds")) + "%", msg);
         refreshBalanceAsync(app);
+    }
+
+    /**
+     * The order's result is unknown (reply lost, server error, app killed mid-send). Never send another this
+     * window; look at the account's position in that market to find out what was bought. If even that
+     * can't be read, count the whole stake toward the daily loss limit.
+     */
+    private static void unknownBuy(Context app, Keys.Creds k, SharedPreferences p, JSONObject f, String why) {
+        long w = f.optLong("w");
+        String side = f.optString("side"), slug = f.optString("slug");
+        markDone(p, w);
+        log(app, "order for " + side + " sent but its result is unknown (" + why + "); not sending another this window, checking your position");
+        double held = Double.NaN, cost = Double.NaN;
+        for (int i = 0; i < 3 && Double.isNaN(held) && k != null; i++) {
+            try {
+                Thread.sleep(i == 0 ? 2000 : 1500);
+                JSONObject pos = position(k, slug);
+                held = pos == null ? 0 : Math.abs(parseNum(pos.opt("netPosition")));
+                if (pos != null) cost = Math.abs(Api.amt(pos.opt("cost")));
+            } catch (InterruptedException e) { break; } catch (Exception ignored) { }
+        }
+        try {
+            if (!Double.isNaN(held) && held >= 1) {
+                double limit = f.optDouble("limit", 0.99), longAvg;
+                double sidePx = !Double.isNaN(cost) && cost > 0 ? cost / held : limit;
+                longAvg = f.optBoolean("long", true) ? sidePx : 1 - sidePx;
+                recordBuy(app, p, f, "r" + Api.now(), Math.floor(held + 1e-9), longAvg, 0, " (found in your positions)");
+                return;
+            }
+            if (!Double.isNaN(held)) {
+                log(app, "your " + side + " position is empty: the order didn't fill");
+            } else {
+                double stake = f.optDouble("stake", 0);
+                addTrade(p, new JSONObject().put("id", "u" + Api.now()).put("unknown", true)
+                    .put("w", w).put("side", side).put("slug", slug).put("long", f.optBoolean("long", true))
+                    .put("qty", 0).put("px", f.optDouble("limit", 0)).put("cost", stake).put("fee", 0)
+                    .put("t", f.optLong("t", Api.now())).put("odds", f.optDouble("odds", 0)).put("rule", f.optString("rule", ""))
+                    .put("res", "unknown").put("payout", 0));
+                log(app, "couldn't read your position; counting the full " + money(stake) + " stake toward today's loss limit. Check Polymarket");
+                notify(app, "Auto-trader: check your Polymarket orders", "An order for " + side + " may or may not have gone through (" + why + "). Auto-sell can't watch it.");
+            }
+        } catch (Exception e) {
+            log(app, "couldn't record the unknown order: " + e.getMessage());
+        } finally {
+            clearInflight(p);
+        }
+    }
+
+    /** This account's position in one market, or null if it holds none. */
+    private static JSONObject position(Keys.Creds k, String slug) throws Exception {
+        JSONObject r = new JSONObject(Api.auth(k, "GET", "/v1/portfolio/positions?market=" + URLEncoder.encode(slug, "UTF-8"), null));
+        Object ps = r.opt("positions");
+        if (ps instanceof JSONObject) {
+            JSONObject m = (JSONObject) ps;
+            if (m.optJSONObject(slug) != null) return m.optJSONObject(slug);
+            for (java.util.Iterator<String> it = m.keys(); it.hasNext(); ) {
+                JSONObject x = m.optJSONObject(it.next());
+                JSONObject md = x == null ? null : x.optJSONObject("marketMetadata");
+                if (md != null && slug.equals(md.optString("slug"))) return x;
+            }
+            return null;
+        }
+        if (ps instanceof JSONArray) {
+            JSONArray a = (JSONArray) ps;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject x = a.optJSONObject(i);
+                JSONObject md = x == null ? null : x.optJSONObject("marketMetadata");
+                if (x != null && (slug.equals(x.optString("marketSlug")) || (md != null && slug.equals(md.optString("slug"))))) return x;
+            }
+            return null;
+        }
+        if (ps == null || ps == JSONObject.NULL) return null;
+        throw new Exception("positions reply not understood");
     }
 
     private static synchronized void addTrade(SharedPreferences p, JSONObject t) throws Exception {
@@ -639,7 +862,7 @@ final class Engine {
         a.put(t);
         JSONArray b = new JSONArray();
         for (int i = Math.max(0, a.length() - 300); i < a.length(); i++) b.put(a.get(i));
-        p.edit().putString("trades", b.toString()).apply();
+        p.edit().putString("trades", b.toString()).commit();
     }
 
     private static double parseNum(Object o) {
@@ -673,7 +896,7 @@ final class Engine {
         try {
             JSONArray a = new JSONArray(p.getString("trades", "[]"));
             for (int i = 0; i < a.length(); i++) if (id.equals(a.getJSONObject(i).optString("id"))) { e.apply(a.getJSONObject(i)); break; }
-            p.edit().putString("trades", a.toString()).apply();
+            p.edit().putString("trades", a.toString()).commit();
         } catch (Exception ignored) { }
     }
 
@@ -691,13 +914,16 @@ final class Engine {
             .put("synchronousExecution", true);
     }
 
+    /** A stop must hold this long before it sells, so one odd price tick doesn't dump the position. */
+    private static final long STOP_CONFIRM_MS = 1500;
+
     private static void checkExit(Context app, JSONObject c, double[] o, long w, double left) {
         if (selling || o.length < 6) return;
         JSONObject t = openPos(app, w);
-        if (t == null) return;
-        long now = System.currentTimeMillis();
+        if (t == null) { stopSeenAt = 0; return; }
+        long now = Api.now();
         String id = t.optString("id"), side = t.optString("side");
-        if (!id.equals(exitId)) { exitId = id; exitTries = 0; exitRetryAt = 0; }
+        if (!id.equals(exitId)) { exitId = id; exitTries = 0; exitRetryAt = 0; stopSeenAt = 0; }
         if (now < exitRetryAt) return;
         boolean up = "Up".equals(side);
         double mid = up ? o[0] : o[1], bid = up ? o[4] : o[5];
@@ -709,7 +935,11 @@ final class Engine {
             double ahead = up ? clPx - ptbV : ptbV - clPx, need = c.optDouble("bs", 0);
             if (ahead < need) why = ahead >= 0 ? String.format(Locale.US, "Bitcoin stop: only $%.0f past the price to beat", ahead) : String.format(Locale.US, "Bitcoin stop: $%.0f on the wrong side of the price to beat", -ahead);
         }
-        if (why == null) return;
+        if (why == null) { stopSeenAt = 0; return; }
+        if (stop) {
+            if (stopSeenAt == 0) { stopSeenAt = now; return; }
+            if (now - stopSeenAt < STOP_CONFIRM_MS) return;
+        }
         if (Double.isNaN(bid) || bid < 0.01) {
             if (now - exitLogAt > 10000) { exitLogAt = now; log(app, why + ", but nobody is bidding for " + side + " right now, still trying"); }
             return;
@@ -720,11 +950,11 @@ final class Engine {
         if (qty < 1) return;
         selling = true;
         exitTries++;
-        log(app, why + String.format(Locale.US, ", selling %d with %s left", qty, mmss(left)));
+        if (exitTries == 1 || now - exitLogAt > 10000) { exitLogAt = now; log(app, why + String.format(Locale.US, ", selling %d with %s left", qty, mmss(left))); }
         final String fwhy = why; final double flimit = limit;
         new Thread(() -> {
             try { if (t.optBoolean("sim", false)) simSell(app, t, qty, bid, fwhy); else sell(app, t, qty, flimit, fwhy); }
-            catch (Exception e) { log(app, "sell problem: " + e.getMessage()); exitRetryAt = System.currentTimeMillis() + 1500; }
+            catch (Exception e) { log(app, "sell problem: " + e.getMessage()); exitRetryAt = Api.now() + 1500; }
             finally { selling = false; }
         }, "trader-sell").start();
     }
@@ -742,53 +972,83 @@ final class Engine {
         notify(app, "Watch-only: would sell " + side, msg);
     }
 
+    private static void sellUnknown(Context app, SharedPreferences p, String id, String side, String why) {
+        editTrade(app, id, x -> x.put("exitDone", true));
+        clearInflight(p);
+        log(app, "sell for " + side + " sent but its result is unknown (" + why + "); not retrying, check Polymarket");
+        notify(app, "Auto-trader: check your Polymarket position", "A sell for " + side + " was sent but its result is unknown. Auto-sell is off for this trade.");
+    }
+
     private static void sell(Context app, JSONObject t, int qty, double limit, String why) throws Exception {
         Keys.Creds k = Keys.load(app);
         if (k == null) return;
+        SharedPreferences p = prefs(app);
         String id = t.optString("id"), side = t.optString("side");
         boolean isLong = t.optBoolean("long", true);
         JSONObject body = sellBody(t.getString("slug"), isLong, limit, qty);
+        setInflight(p, new JSONObject().put("kind", "sell").put("id", id).put("side", side).put("t", Api.now()));
         String reply;
         try {
             reply = Api.auth(k, "POST", "/v1/orders", body);
         } catch (Api.HttpError e) {
+            if (e.code >= 500 || e.code == 408) { sellUnknown(app, p, id, side, "server error " + e.getMessage()); return; }
+            clearInflight(p);
             log(app, "sell rejected: " + e.getMessage());
             if (exitTries >= 5) { editTrade(app, id, x -> x.put("exitDone", true)); notify(app, "Auto-sell failed", side + ": " + e.getMessage() + ". Check Polymarket."); }
-            else exitRetryAt = System.currentTimeMillis() + 1500;
+            else exitRetryAt = Api.now() + 1500;
             return;
         } catch (Exception e) {
-            editTrade(app, id, x -> x.put("exitDone", true));
-            log(app, "sell sent but no reply (" + e.getMessage() + "); not retrying, check Polymarket");
-            notify(app, "Auto-trader: check your Polymarket position", "A sell for " + side + " was sent but the reply was lost.");
+            sellUnknown(app, p, id, side, "no reply: " + e.getMessage());
             return;
         }
         try {
-            afterSell(app, t, reply, limit, why);
+            afterSell(app, k, t, reply, limit, why);
         } catch (Exception e) {
-            editTrade(app, id, x -> x.put("exitDone", true));
-            log(app, "sell went through but its reply couldn't be read (" + e.getMessage() + "); not retrying, check Polymarket");
-            notify(app, "Auto-trader: check your Polymarket position", "A sell for " + side + " went through but its details couldn't be read.");
+            sellUnknown(app, p, id, side, "its result couldn't be read: " + e.getMessage());
         }
     }
 
-    private static void afterSell(Context app, JSONObject t, String reply, double limit, String why) throws Exception {
+    private static void afterSell(Context app, Keys.Creds k, JSONObject t, String reply, double limit, String why) throws Exception {
+        SharedPreferences p = prefs(app);
         String id = t.optString("id"), side = t.optString("side");
         boolean isLong = t.optBoolean("long", true);
         JSONObject r = new JSONObject(reply);
         JSONArray ex = r.optJSONArray("executions");
         double got = 0, longNotional = 0, fees = 0;
+        boolean rejected = false;
         if (ex != null) for (int i = 0; i < ex.length(); i++) {
             JSONObject e = ex.getJSONObject(i);
             double sh = parseNum(e.opt("lastShares"));
+            if (e.optString("type").contains("REJECTED")) rejected = true;
             if (sh > 0 && (e.optString("type").contains("FILL") || e.optString("type").isEmpty())) {
                 got += sh; longNotional += sh * Api.amt(e.opt("lastPx"));
                 double f = Api.amt(e.opt("commissionNotionalCollected")); if (!Double.isNaN(f)) fees += f;
             }
         }
+        String oid = r.optString("id", "");
+        if (got <= 0 && !rejected) {
+            // make sure the sell isn't still working (or filled after all) before sending another
+            if (oid.isEmpty()) throw new Exception("no order id in the reply");
+            JSONObject o = orderState(k, oid);
+            if (!finished(o)) {
+                try { Api.auth(k, "POST", "/v1/order/" + URLEncoder.encode(oid, "UTF-8") + "/cancel", new JSONObject().put("marketSlug", t.getString("slug"))); } catch (Exception ignored) { }
+                o = orderState(k, oid);
+                if (!finished(o)) throw new Exception("sell " + oid + " still open after cancelling");
+            }
+            double cum = parseNum(o.opt("cumQuantity"));
+            if (cum > 0) {
+                got = cum;
+                double avg = Api.amt(o.opt("avgPx"));
+                longNotional = cum * (Double.isNaN(avg) ? (isLong ? limit : 1 - limit) : avg);
+                double fe = Api.amt(o.opt("commissionNotionalTotalCollected")); if (!Double.isNaN(fe)) fees = fe;
+            }
+        }
+        clearInflight(p);
         if (got <= 0) {
-            log(app, "sell not filled (no bids at or above " + cents(limit) + ")");
-            if (exitTries >= 5) { editTrade(app, id, x -> x.put("exitDone", true)); log(app, "gave up selling after " + exitTries + " tries"); notify(app, "Auto-sell couldn't fill", side + ": no buyers near the price. Check Polymarket."); }
-            else exitRetryAt = System.currentTimeMillis() + 1500;
+            // nothing sold: keep trying while the stop still holds (selling is what limits the loss)
+            if (exitTries == 1 || Api.now() - exitLogAt > 10000) { exitLogAt = Api.now(); log(app, "sell not filled (no bids at or above " + cents(limit) + "), trying again"); }
+            exitRetryAt = Api.now() + 1500;
+            if (exitTries == 5) notify(app, "Auto-sell is struggling to fill", side + ": no buyers near the price yet. Still trying.");
             return;
         }
         double longAvg = longNotional / got, px = isLong ? longAvg : 1 - longAvg;
@@ -817,7 +1077,7 @@ final class Engine {
 
     /** Money lost today, counting trades not settled yet as lost (so the limit is never overshot). */
     static double lossToday(Context app) {
-        long day = dayKey(System.currentTimeMillis());
+        long day = dayKey(Api.now());
         double spent = 0, back = 0;
         try {
             JSONArray a = new JSONArray(prefs(app).getString("trades", "[]"));
@@ -836,7 +1096,7 @@ final class Engine {
         try {
             JSONArray a = new JSONArray(p.getString("trades", "[]"));
             boolean changed = false;
-            long now = System.currentTimeMillis() / 1000;
+            long now = Api.now() / 1000;
             for (int i = 0; i < a.length(); i++) {
                 JSONObject t = a.getJSONObject(i);
                 if (!t.isNull("res") || now < t.optLong("w") + 900 + 20 || now > t.optLong("w") + 6 * 3600) continue;
@@ -844,6 +1104,7 @@ final class Engine {
                     JSONObject s = new JSONObject(Api.pub("/v1/markets/" + URLEncoder.encode(t.getString("slug"), "UTF-8") + "/settlement"));
                     if (!s.has("settlement") || s.isNull("settlement")) continue;
                     double v = s.getDouble("settlement"); if (v > 1) v /= 100;
+                    if (v > 0.01 && v < 0.99) continue; // not a final result: keep counting it as at risk
                     double sideVal = t.optBoolean("long", true) ? v : 1 - v;
                     double payout = t.optDouble("proceeds", 0) + Math.max(0, t.optDouble("qty") - t.optDouble("sold", 0)) * sideVal;
                     t.put("payout", payout).put("res", sideVal >= 0.5 ? "won" : "lost");
@@ -857,14 +1118,14 @@ final class Engine {
                 Map<String, JSONObject> byId = new HashMap<>();
                 for (int i = 0; i < a.length(); i++) byId.put(a.getJSONObject(i).optString("id"), a.getJSONObject(i));
                 for (int i = 0; i < cur.length(); i++) { JSONObject x = byId.get(cur.getJSONObject(i).optString("id")); if (x != null && !x.isNull("res")) cur.put(i, x); }
-                p.edit().putString("trades", cur.toString()).apply();
+                p.edit().putString("trades", cur.toString()).commit();
             }
         } catch (Exception ignored) { }
     }
 
     // ---------- account ----------
     static void refreshBalance(Context app) {
-        balAt = System.currentTimeMillis();
+        balAt = Api.now();
         Keys.Creds k = Keys.load(app);
         if (k == null) return;
         try {
@@ -892,7 +1153,7 @@ final class Engine {
             JSONArray b = r.optJSONArray("balances");
             JSONObject x = b != null && b.length() > 0 ? b.getJSONObject(0) : new JSONObject();
             balance = x.has("buyingPower") ? x.optDouble("buyingPower") : x.optDouble("currentBalance", Double.NaN);
-            balAt = System.currentTimeMillis();
+            balAt = Api.now();
             prefs(app).edit().putFloat("bal", (float) balance).putLong("balAt", balAt).remove("authErr").apply();
             out.append("✓ API key works. Buying power ").append(Double.isNaN(balance) ? "unknown" : money(balance)).append(".\n");
         } catch (Exception e) {
@@ -900,7 +1161,7 @@ final class Engine {
             log(app, "test: key check failed: " + e.getMessage());
             return out.toString();
         }
-        long now = System.currentTimeMillis(), w = now / WINDOW_MS * WINDOW_MS / 1000;
+        long now = Api.now(), w = now / WINDOW_MS * WINDOW_MS / 1000;
         try {
             findMarket(app, w);
             out.append("✓ Found this window's market: ").append(mTitle).append(" (").append(mNote).append(").\n");
@@ -935,7 +1196,7 @@ final class Engine {
             prefs(app).edit().putString("cfg", c.toString()).apply();
         } catch (Exception ignored) { }
         sync(app);
-        String res = "Auto-trader off.";
+        String res = "Auto-trader off (auto-sell is off too).";
         Keys.Creds k = Keys.load(app);
         if (k != null) {
             try {
@@ -950,7 +1211,7 @@ final class Engine {
 
     // ---------- screen ----------
     static JSONObject live(Context app) throws Exception {
-        long now = System.currentTimeMillis(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
+        long now = Api.now(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
         SharedPreferences p = prefs(app);
         JSONObject j = new JSONObject();
         j.put("w", w).put("left", (start + WINDOW_MS - now) / 1000.0);
@@ -958,7 +1219,7 @@ final class Engine {
         if (now - clAt < 15000) j.put("btc", clPx);
         if (ptbW == w && ptbV > 0) j.put("ptb", ptbV).put("ptbSrc", ptbSrc);
         j.put("running", TraderService.running());
-        j.put("done", p.getLong("done", 0) == w);
+        j.put("done", p.getLong("done", 0) == w || p.contains("inflight"));
         j.put("bal", p.contains("bal") ? p.getFloat("bal", 0) : JSONObject.NULL).put("balAt", p.getLong("balAt", 0));
         j.put("authErr", p.getString("authErr", ""));
         j.put("lossToday", lossToday(app));
@@ -980,6 +1241,6 @@ final class Engine {
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(app, 7, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
             .build();
-        try { nm.notify((int) (System.currentTimeMillis() % 100000) + 5000, n); } catch (SecurityException ignored) { }
+        try { nm.notify((int) (Api.now() % 100000) + 5000, n); } catch (SecurityException ignored) { }
     }
 }
