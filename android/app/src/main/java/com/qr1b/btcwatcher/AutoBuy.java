@@ -93,7 +93,8 @@ public final class AutoBuy {
         int min = cfg.optInt("min", 3);
         if (p.getLong("done", 0) == w) return Math.min(30000, (long) (left * 1000) + 1500);
         if (left > min * 60) return Math.min(30000, (long) ((left - min * 60) * 1000) + 300);
-        if (left < 3) return (long) (left * 1000) + 1500;
+        int lo = Math.max(0, Math.min(cfg.optInt("lo", 0), min - 1));
+        if (left < Math.max(3, lo * 60)) return Math.min(30000, (long) (left * 1000) + 1500);
 
         if (tokW != w || upTok == null) loadTokens(w);
         Quote up = quote(upTok), dn = quote(dnTok);
