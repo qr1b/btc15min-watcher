@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
         public String setCfg(String json) {
             try {
                 JSONObject c = new JSONObject(json);
-                if (c.optBoolean("on") && !Keys.has(app)) return "Add your Polymarket US API key first.";
+                if (c.optBoolean("on") && !c.optBoolean("watch") && !Keys.has(app)) return "Add your Polymarket US API key first, or turn on Watch only.";
                 JSONObject old = Engine.cfg(app);
                 Engine.prefs(app).edit().putString("cfg", c.toString()).apply();
                 if (c.optBoolean("on") != old.optBoolean("on")) Engine.log(app, c.optBoolean("on") ? "ARMED: " + c.optString("txt") : "turned off");
