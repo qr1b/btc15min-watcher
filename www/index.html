@@ -479,7 +479,7 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
 .ptfold+.ptfold{margin-top:-2px}
 .abgrid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;align-items:center;margin-top:10px;font-size:14px}
 .abgrid .abon{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.abl{color:var(--mute);font-weight:500}.abc{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.abc>span{white-space:nowrap}.abc>.abw{white-space:normal;flex:1 1 0;min-width:5em;line-height:1.2}
-#abBox .abgrid input[type=number]{width:58px;text-align:center}#abBox .abgrid select{min-width:0;max-width:100%}
+#abBox .abgrid input[type=number],#ptMore .abgrid input[type=number]{width:58px;text-align:center}#ptMore input[type=checkbox]{width:18px;padding:0}#abBox .abgrid select{min-width:0;max-width:100%}
 .absum{margin-left:auto;font-weight:500;font-size:12px;padding:2px 9px;border-radius:99px;background:var(--inner);max-width:65%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .absum.on{color:var(--up);background:color-mix(in srgb,var(--up) 14%,transparent)}
 .battrow{flex-basis:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--mute)}.battrow[hidden]{display:none}
@@ -566,9 +566,12 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
           <div class="orow">Buy <select id="loSide" aria-label="Side"><option>Up</option><option>Down</option></select> if it drops to
             <input type="number" id="loPx" min="1" max="99" step="1" inputmode="numeric" aria-label="Limit price in cents">¢ <button class="ghost" id="loGo">Place</button></div>
           <div class="hint">Fills at your stake if the ask reaches your price before this window ends, otherwise it’s cancelled.</div>
-          <div class="orow">Auto-sell new trades at <input type="number" id="tpPx" min="0" max="99" step="1" inputmode="numeric" aria-label="Take profit in cents">¢ profit target,
-            <input type="number" id="slPx" min="0" max="99" step="1" inputmode="numeric" aria-label="Stop loss in cents">¢ stop</div>
-          <div class="hint">Sells at the best bid when it reaches the target or falls to the stop. Leave empty to hold to the close.</div>
+          <div class="abgrid">
+            <label class="abon"><input type="checkbox" id="asOn"> On</label><span class="abc"><span>auto-sell</span></span>
+            <span class="abl">Target</span><span class="abc"><span>sell at <input type="number" id="tpPx" min="0" max="99" step="1" inputmode="numeric" aria-label="Profit target in cents" placeholder="off">¢ or more</span></span>
+            <span class="abl">Stop</span><span class="abc"><span>sell at <input type="number" id="slPx" min="0" max="99" step="1" inputmode="numeric" aria-label="Stop loss in cents" placeholder="off">¢ or less</span></span>
+          </div>
+          <div class="hint">Sells at the best bid when it reaches the target or falls to the stop. Turning it off keeps your numbers and stops auto-selling (open trades too) until you turn it back on. Leave a number empty to skip it.</div>
         </details>
         <div class="ptpos" id="ptPos"></div>
         <div class="ptline"><span id="ptToday"></span><a id="mkt" target="_blank" rel="noopener">Trade for real on Polymarket <svg class="ic sm" aria-hidden="true"><use href="#i-ext"/></svg></a></div>
@@ -2912,7 +2915,7 @@ function buy(side, auto, lim, order, rule){
     }
     window.paperTrades.push({id: Date.now().toString(36), w, side, ask: f.px, top: f.top, c: f.spent / f.sh, stake: f.spent, sh: f.sh, t: nowS(), left: Math.round(left2),
       ai: ai ? ai.call : null, res: null, closed: false, out: 0, auto: auto === true, rule: auto === 'rule' ? rule : null, lim: lim || null, lv: f.levels,
-      tp: +store.get('tpPx', 0) / 100 || null, sl: +store.get('slPx', 0) / 100 || null});
+      tp: tpSet() || null, sl: slSet() || null});
     save();
     flashMsg(`Paper bought ${side}: ${money(f.spent)} at ${f.levels > 1 ? 'avg ' : ''}${cents(f.px)}${f.levels > 1 ? ` over ${f.levels} price levels` : ''}${f.partial ? ' (that’s all that was on offer)' : ''} · pays ${money(f.sh)} if ${side} wins.`);
   }, 1000 + Math.random() * 1000);
@@ -2929,6 +2932,9 @@ function sell(id, why){
     flashMsg(msg); if (why) announce(msg, '', v < t.stake);
   }, 1000 + Math.random() * 1000);
 }
+// auto-sell switch: the targets only apply while it's on (on by default, as before)
+const asOn = () => store.get('asOn', true) !== false;
+const tpSet = () => asOn() ? +store.get('tpPx', 0) / 100 || 0 : 0, slSet = () => asOn() ? +store.get('slPx', 0) / 100 || 0 : 0;
 // pending limit orders, and take-profit / stop-loss on open trades
 pt.orders = Array.isArray(pt.orders) ? pt.orders : [];
 // auto-buy rule: {on, side: 'lead'|'Up'|'Down', pct, min}
@@ -2942,7 +2948,7 @@ let abCfgKey = '', abStat = null, abPulling = false;
 function pushAB(){
   const k = NAB(); if (!k) return; const r = abRule();
   const cfg = {on: r.on, side: r.side, pct: r.pct, max: r.max, min: r.min, lo: r.lo, gap: r.gap, basis: Math.round(basisVal()), ptb: ptb ? +ptb.v.toFixed(2) : 0, ptbOff: ptb && ptb.src === 'official' ? 1 : 0, ptbW: cur || 0, stake: stakeOf(), balance: +balance().toFixed(2), fee: useFees ? FEE_RATE : 0,
-    tp: +store.get('tpPx', 0) / 100 || 0, sl: +store.get('slPx', 0) / 100 || 0, txt: abTxt(r)};
+    tp: tpSet(), sl: slSet(), txt: abTxt(r)};
   const key = JSON.stringify(cfg); if (key === abCfgKey) return; abCfgKey = key;
   k.config(cfg).catch(() => { abCfgKey = ''; });
 }
@@ -2996,11 +3002,12 @@ function runOrders(){
       announce(`Limit price reached: buying ${o.side} at ${cents(ask)} or less`, '', o.side === 'Down');
     }
   }
-  for (const t of window.paperTrades) {
-    if (t.w !== cur || t.res || t.closed || !(t.tp || t.sl) || !last || last.delayed) continue;
+  if (asOn()) for (const t of window.paperTrades) {
+    const tp = t.tp || tpSet(), sl = t.sl || slSet();
+    if (t.w !== cur || t.res || t.closed || !(tp || sl) || !last || last.delayed) continue;
     const bid = t.side === 'Up' ? last.bUp : last.bDn; if (!(bid > 0)) continue;
-    if (t.tp && bid >= t.tp) sell(t.id, 'Profit target hit');
-    else if (t.sl && bid <= t.sl) sell(t.id, 'Stop hit');
+    if (tp && bid >= tp) sell(t.id, 'Profit target hit');
+    else if (sl && bid <= sl) sell(t.id, 'Stop hit');
   }
   if (ch) save();
 }
@@ -3065,7 +3072,7 @@ function ptRender(){
   { const e = $('#abSum'); e.textContent = ab.on ? (abDone === cur ? 'Done this window' : 'On · ' + abTxt(ab).replace(/^the leader /, 'leader ').replace(' with ', ', ').replace(' min or less left', ' min left').replace(' past the price to beat', ' cushion')) : 'Off'; e.classList.toggle('on', ab.on); }
   $('#ptPos').innerHTML = (ab.on ? `<div class="wait"><span>${abDone === cur ? 'Auto-buy done for this window' : 'Auto-buy armed: ' + abTxt(ab)}</span><button class="ghost" data-aboff>Turn off</button></div>` : '')
     + pt.orders.filter(o => o.w === cur).map(o => `<div class="wait"><span>Waiting: buy <b class="${o.side === 'Up' ? 'up' : 'dn'}">${o.side}</b> ${money(o.stake)} at ${cents(o.lim)} or less</span><button class="ghost" data-cancel="${o.id}">Cancel</button></div>`).join('') + open.map(t => { const v = markOf(t), pl = v == null ? null : v - t.stake;
-    return `<div><span><b class="${t.side === 'Up' ? 'up' : 'dn'}">${t.side}</b> ${money(t.stake)} at ${cents(t.ask)} · pays ${money(t.sh)}${t.tp || t.sl ? ` · auto-sell ${t.tp ? '≥' + cents(t.tp) : ''}${t.tp && t.sl ? ' / ' : ''}${t.sl ? '≤' + cents(t.sl) : ''}` : ''} · now ${v == null ? '--' : `<span class="${pl >= 0 ? 'pt-up' : 'pt-dn'}">${signed(pl)}</span>`}</span><button class="ghost" data-sell="${t.id}">Sell</button></div>`; }).join('');
+    return `<div><span><b class="${t.side === 'Up' ? 'up' : 'dn'}">${t.side}</b> ${money(t.stake)} at ${cents(t.ask)} · pays ${money(t.sh)}${(() => { const tp = t.tp || tpSet(), sl = t.sl || slSet(); return !asOn() ? ((t.tp || t.sl) ? ' · auto-sell off' : '') : tp || sl ? ` · auto-sell ${tp ? '≥' + cents(tp) : ''}${tp && sl ? ' / ' : ''}${sl ? '≤' + cents(sl) : ''}` : ''; })()} · now ${v == null ? '--' : `<span class="${pl >= 0 ? 'pt-up' : 'pt-dn'}">${signed(pl)}</span>`}</span><button class="ghost" data-sell="${t.id}">Sell</button></div>`; }).join('');
   // balance line
   const day = new Date(); day.setHours(0, 0, 0, 0);
   const today = T.filter(t => (t.res || t.closed) && t.t >= day / 1000).reduce((a, t) => a + pnlOf(t), 0), pend = T.filter(t => !t.res && !t.closed && t.w !== cur).length;
@@ -3128,7 +3135,8 @@ $('#loGo').onclick = () => {
   if (ask > 0 && ask <= lim) { buy(side, false, lim); return; }
   pt.orders.push({id: 'o' + Date.now().toString(36), w: cur, side, lim, stake}); save(); flashMsg(`Waiting to buy ${side} at ${cents(lim)} or less.`);
 };
-for (const id of ['tpPx', 'slPx']) { const el = $('#' + id); const v = store.get(id, 0); el.value = v || ''; el.onchange = () => store.set(id, Math.max(0, Math.min(99, +el.value || 0))); }
+for (const id of ['tpPx', 'slPx']) { const el = $('#' + id); const v = store.get(id, 0); el.value = v || ''; el.onchange = () => { store.set(id, Math.max(0, Math.min(99, +el.value || 0))); pushAB(); ptRender(); }; }
+{ const el = $('#asOn'); el.checked = asOn(); el.onchange = () => { store.set('asOn', el.checked); pushAB(); ptRender(); flashMsg(el.checked ? 'Auto-sell on.' : 'Auto-sell off: trades are held unless you sell them.'); }; }
 $('#ptCsv').onclick = async () => {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = [['date', 'window_start', 'side', 'price', 'stake', 'shares', 'result', 'profit', 'auto', 'ai_call']].concat(window.paperTrades.map(t => [
