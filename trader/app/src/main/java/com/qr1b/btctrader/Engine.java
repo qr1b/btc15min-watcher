@@ -65,7 +65,7 @@ final class Engine {
     private static volatile boolean mapGuess = false; // true when the Up side was assumed, not read from the market
 
     // per-window order state
-    private static volatile long attemptsW = 0, retryAt = 0, waitLogW = 0, capLogW = 0, spreadLogW = 0, lossLogDay = 0, balLogW = 0;
+    private static volatile long attemptsW = 0, retryAt = 0, waitLogW = 0, capLogW = 0, spreadLogW = 0, keyNoteW = 0, lossLogDay = 0, balLogW = 0;
     private static volatile int attempts = 0;
     private static volatile boolean busy = false, selling = false;
     private static volatile String exitId = "";
@@ -154,7 +154,7 @@ final class Engine {
         long now = Api.now(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
         double left = (start + WINDOW_MS - now) / 1000.0;
         ensureChainlink(app);
-        if (now - settleAt > 20000) { settleAt = now; settleTrades(app); }
+        if (now - settleAt > 20000) { settleAt = now; settleNow(app); }
         if (now - balAt > 60000) refreshBalance(app);
 
         int hi = c.optInt("min", 3), lo = Math.max(0, Math.min(c.optInt("lo", 0), hi - 1));
@@ -674,7 +674,12 @@ final class Engine {
             return;
         }
         Keys.Creds k = Keys.load(app);
-        if (k == null) { log(app, "no API key, can't trade"); markDone(p, w); return; }
+        if (k == null) {
+            log(app, "your saved API key can't be read on this phone, can't trade; save it again");
+            markDone(p, w);
+            if (keyNoteW != w) { keyNoteW = w; notify(app, "Auto-trader can't trade", "Your saved API key can't be read. Open the app and save the key again."); }
+            return;
+        }
         // last look before sending: STOP pressed or switched to watch-only since the decision
         JSONObject cur = cfg(app);
         if (!cur.optBoolean("on", false) || cur.optBoolean("watch", false)) { log(app, "order not sent: auto-trade was turned off"); return; }
@@ -1106,21 +1111,51 @@ final class Engine {
         return Math.max(0, spent - back);
     }
 
+    private static final Object SETTLE = new Object();
+
+    /** Settle finished trades now (also called when the app is opened, armed or not). */
+    static void settleNow(Context app) { synchronized (SETTLE) { settleTrades(app); } }
+
+    /** Who won a window on Polymarket's main site ("Up"/"Down"), or null if it isn't final there or can't be read. */
+    private static String intlWinner(long w, Map<Long, String> cache) {
+        if (cache.containsKey(w)) return cache.get(w);
+        String win = null;
+        try {
+            JSONArray ev = new JSONArray(Api.get(Api.GAMMA + "/events?slug=btc-updown-15m-" + w));
+            JSONArray ms = ev.length() > 0 ? ev.getJSONObject(0).optJSONArray("markets") : null;
+            JSONObject m = ms == null || ms.length() == 0 ? null : ms.getJSONObject(0);
+            if (m != null && m.optBoolean("closed", false)) {
+                JSONArray outs = jarr(m.opt("outcomes")), pxs = jarr(m.opt("outcomePrices"));
+                for (int i = 0; outs != null && pxs != null && i < outs.length() && i < pxs.length(); i++)
+                    if (Double.parseDouble(pxs.optString(i)) >= 0.99) win = "up".equalsIgnoreCase(outs.optString(i)) ? "Up" : "down".equalsIgnoreCase(outs.optString(i)) ? "Down" : null;
+            }
+        } catch (Exception ignored) { }
+        cache.put(w, win);
+        return win;
+    }
+
     private static void settleTrades(Context app) {
         SharedPreferences p = prefs(app);
         try {
             JSONArray a = new JSONArray(p.getString("trades", "[]"));
             boolean changed = false;
             long now = Api.now() / 1000;
+            Map<Long, String> intl = new HashMap<>();
             for (int i = 0; i < a.length(); i++) {
                 JSONObject t = a.getJSONObject(i);
-                if (!t.isNull("res") || now < t.optLong("w") + 900 + 20 || now > t.optLong("w") + 6 * 3600) continue;
+                if (!t.isNull("res") || now < t.optLong("w") + 900 + 20 || now > t.optLong("w") + 48 * 3600) continue;
                 try {
                     JSONObject s = new JSONObject(Api.pub("/v1/markets/" + URLEncoder.encode(t.getString("slug"), "UTF-8") + "/settlement"));
                     if (!s.has("settlement") || s.isNull("settlement")) continue;
                     double v = s.getDouble("settlement"); if (v > 1) v /= 100;
                     if (v > 0.01 && v < 0.99) continue; // not a final result: keep counting it as at risk
                     double sideVal = t.optBoolean("long", true) ? v : 1 - v;
+                    // A 0 can also mean "not settled yet". Only trust it when Polymarket's main site agrees on
+                    // who won this window, or once it has had 30 minutes (2 hours if the two disagree).
+                    String side = t.optString("side"), iw = intlWinner(t.optLong("w"), intl);
+                    long since = now - (t.optLong("w") + 900);
+                    if (iw == null && since < 1800) continue;
+                    if (iw != null && iw.equals(side) != (sideVal >= 0.5) && since < 7200) continue;
                     double payout = t.optDouble("proceeds", 0) + Math.max(0, t.optDouble("qty") - t.optDouble("sold", 0)) * sideVal;
                     t.put("payout", payout).put("res", sideVal >= 0.5 ? "won" : "lost");
                     changed = true;

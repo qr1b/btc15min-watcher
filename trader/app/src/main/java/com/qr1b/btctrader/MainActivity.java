@@ -52,6 +52,7 @@ public class MainActivity extends Activity {
         setContentView(web);
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         Engine.sync(this);
+        new Thread(() -> Engine.settleNow(getApplicationContext()), "trader-settle").start();
     }
 
     @Override
@@ -128,7 +129,7 @@ public class MainActivity extends Activity {
         public void stopAll() { new Thread(() -> reply("stop", Engine.stopAll(app))).start(); }
 
         @JavascriptInterface
-        public void refresh() { new Thread(() -> { Engine.refreshBalance(app); reply("refresh", "ok"); }).start(); }
+        public void refresh() { new Thread(() -> { Engine.refreshBalance(app); Engine.settleNow(app); reply("refresh", "ok"); }).start(); }
 
         @JavascriptInterface
         public void askBattery() {

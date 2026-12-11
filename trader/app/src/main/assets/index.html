@@ -36,7 +36,7 @@ h1{font-size:19px;margin:0;letter-spacing:-.2px}h2{font-size:15px;margin:0 0 10p
 .c{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.c>span{white-space:nowrap}.c>.w{white-space:normal;flex:1 1 0;min-width:5em;line-height:1.2}
 input,select,button{font:inherit;color:var(--ink)}
 input[type=number],input[type=text],input[type=password],select{background:var(--inner);border:1px solid var(--edge);border-radius:11px;padding:7px 9px;font-size:15px;min-width:0}
-input[type=number]{width:64px;text-align:center}
+input.n{width:64px;text-align:center}
 input[type=text],input[type=password]{width:100%}
 .btn{border:1px solid var(--edge);background:var(--inner);border-radius:13px;padding:10px 14px;font-weight:650;cursor:pointer}
 .btn.pri{background:linear-gradient(180deg,rgba(139,123,255,.55),rgba(139,123,255,.35));border-color:rgba(139,123,255,.6)}
@@ -92,13 +92,13 @@ a{color:var(--acc)}
   <div class="switch"><div><b>Watch only</b><div class="mute small">Runs everything, places no real orders: logs what it would buy and sell. Works without an API key.</div></div><label class="tog"><input type="checkbox" id="watch"><i></i></label></div>
   <div class="grid">
     <span class="l">Side</span><span class="c">buy <select id="side"><option value="lead">the leader</option><option value="Up">Up</option><option value="Down">Down</option></select></span>
-    <span class="l">Odds</span><span class="c"><input type="number" id="pct" min="51" max="99" inputmode="numeric"><span>% to</span><input type="number" id="max" min="51" max="99" inputmode="numeric"><span>%</span></span>
-    <span class="l">Time left</span><span class="c"><input type="number" id="min" min="1" max="15" inputmode="numeric"><span>to</span><input type="number" id="lo" min="0" max="14" inputmode="numeric"><span>min</span></span>
-    <span class="l">Cushion</span><span class="c"><span>$</span><input type="number" id="gap" min="0" max="5000" inputmode="numeric" placeholder="0"><span class="w">past the price to beat</span></span>
-    <span class="l">Last seconds</span><span class="c"><span>don’t buy in the last</span><input type="number" id="noLast" min="3" max="900" inputmode="numeric"><span>s</span></span>
-    <span class="l">Big jumps</span><span class="c"><label class="tog sm"><input type="checkbox" id="jumpOn"><i></i></label><span class="w">skip if Bitcoin moved more than</span><i class="br"></i><span>$</span><input type="number" id="jumpAmt" min="1" max="5000" inputmode="numeric"><span>within</span><input type="number" id="jumpSec" min="10" max="600" inputmode="numeric"><span>s</span></span>
-    <span class="l">Stake</span><span class="c"><span>$</span><input type="number" id="stake" min="1" max="10000" inputmode="decimal"><span class="w">per trade</span></span>
-    <span class="l">Loss limit</span><span class="c"><span>$</span><input type="number" id="loss" min="0" max="100000" inputmode="decimal"><span class="w">per day</span></span>
+    <span class="l">Odds</span><span class="c"><input type="text" class="n" autocomplete="off" id="pct" min="51" max="99" inputmode="numeric"><span>% to</span><input type="text" class="n" autocomplete="off" id="max" min="51" max="99" inputmode="numeric"><span>%</span></span>
+    <span class="l">Time left</span><span class="c"><input type="text" class="n" autocomplete="off" id="min" min="1" max="15" inputmode="numeric"><span>to</span><input type="text" class="n" autocomplete="off" id="lo" min="0" max="14" inputmode="numeric"><span>min</span></span>
+    <span class="l">Cushion</span><span class="c"><span>$</span><input type="text" class="n" autocomplete="off" id="gap" min="0" max="5000" inputmode="numeric" placeholder="0"><span class="w">past the price to beat</span></span>
+    <span class="l">Last seconds</span><span class="c"><span>don’t buy in the last</span><input type="text" class="n" autocomplete="off" id="noLast" min="3" max="900" inputmode="numeric"><span>s</span></span>
+    <span class="l">Big jumps</span><span class="c"><label class="tog sm"><input type="checkbox" id="jumpOn"><i></i></label><span class="w">skip if Bitcoin moved more than</span><i class="br"></i><span>$</span><input type="text" class="n" autocomplete="off" id="jumpAmt" min="1" max="5000" inputmode="numeric"><span>within</span><input type="text" class="n" autocomplete="off" id="jumpSec" min="10" max="600" inputmode="numeric"><span>s</span></span>
+    <span class="l">Stake</span><span class="c"><span>$</span><input type="text" class="n" autocomplete="off" id="stake" min="1" max="10000" inputmode="decimal"><span class="w">per trade</span></span>
+    <span class="l">Loss limit</span><span class="c"><span>$</span><input type="text" class="n" autocomplete="off" id="loss" min="0" max="100000" inputmode="decimal"><span class="w">per day</span></span>
   </div>
   <div class="warnbox" id="cfgWarn"></div>
   <div class="hint">One real order per window, the first moment the odds, time left and cushion all match. It's a limit order that fills right away or cancels, and it never pays more than 2¢ above the current ask, 2¢ above your top %, or 3¢ above the odds it matched, and it skips thin markets (buyers and sellers more than 10¢ apart). If it doesn't fill it tries up to 3 times. If an order's result is ever unclear (lost connection, server error), it never sends another one that window. The loss limit counts trades that haven't settled yet as lost, and stops new orders for the rest of the day once the next one could go past it.</div>
@@ -107,9 +107,9 @@ a{color:var(--acc)}
 <section class="card">
   <h2>Auto-sell</h2>
   <div class="grid">
-    <span class="l">Stop loss</span><span class="c"><span>sell if my side drops to</span><input type="number" id="sl" min="0" max="99" inputmode="numeric" placeholder="off"><span>¢</span></span>
-    <span class="l">Bitcoin stop</span><span class="c"><label class="tog sm"><input type="checkbox" id="bsOn"><i></i></label><span class="w">sell if Bitcoin is less than</span><i class="br"></i><span>$</span><input type="number" id="bs" min="0" max="5000" inputmode="numeric" placeholder="0"><span class="w">past the price to beat</span></span>
-    <span class="l">Take profit</span><span class="c"><span>sell if I can get</span><input type="number" id="tp" min="0" max="99" inputmode="numeric" placeholder="off"><span>¢</span></span>
+    <span class="l">Stop loss</span><span class="c"><span>sell if my side drops to</span><input type="text" class="n" autocomplete="off" id="sl" min="0" max="99" inputmode="numeric" placeholder="off"><span>¢</span></span>
+    <span class="l">Bitcoin stop</span><span class="c"><label class="tog sm"><input type="checkbox" id="bsOn"><i></i></label><span class="w">sell if Bitcoin is less than</span><i class="br"></i><span>$</span><input type="text" class="n" autocomplete="off" id="bs" min="0" max="5000" inputmode="numeric" placeholder="0"><span class="w">past the price to beat</span></span>
+    <span class="l">Take profit</span><span class="c"><span>sell if I can get</span><input type="text" class="n" autocomplete="off" id="tp" min="0" max="99" inputmode="numeric" placeholder="off"><span>¢</span></span>
   </div>
   <div class="warnbox" id="sellWarn"></div>
   <div class="hint">Watches the position from the moment it’s bought until the window closes, on every live price update. Stops sell right away into the best bid (accepting up to 3¢ less); take profit only sells at your price or better. Leave a box empty to turn that one off. A Bitcoin stop of $0 sells only once Bitcoin crosses to the wrong side. Works while the auto-trader is on, so turning it off or pressing STOP also stops auto-sell.</div>
@@ -150,23 +150,35 @@ const N = window.N || null;
 const money = v => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2);
 const cents = p => Math.round(p * 100) + '¢';
 const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-const clamp = (v, lo, hi, d) => { v = Math.round(+v); return v >= lo && v <= hi ? v : d; };
 let st = {}, cfg = {side: 'lead', pct: 85, max: 95, min: 3, lo: 0, gap: 0, stake: 5, loss: 25, on: false, sl: 0, tp: 0, bsOn: false, bs: 0, watch: false, noLast: 20, jumpOn: false, jumpAmt: 50, jumpSec: 60};
 
 function ruleTxt(r){
   return `${r.side === 'lead' ? 'the leader' : r.side} at ${r.max >= 99 ? r.pct + '%+' : r.pct + '–' + r.max + '%'} with ${r.lo > 0 ? r.min + '–' + r.lo + ' min' : r.min + ' min or less'} left${r.gap > 0 ? `, $${r.gap}+ past the price to beat` : ''}`;
 }
+// Numbers are read here, not by the browser: a number field can silently drop a comma ("2,50" became 250).
+// A comma counts as the decimal point; anything else unreadable or out of range keeps the last saved value.
+let badFields = [];
+function num(id, lo, hi, prev, empty, cents){
+  const el = $('#' + id), raw = el.value.trim().replace(/^\$/, '').replace(',', '.');
+  if (raw === '') return empty;
+  const ok = /^\d+(\.\d+)?$/.test(raw);
+  let v = ok ? +raw : NaN;
+  if (ok) v = cents ? Math.round(v * 100) / 100 : Math.round(v);
+  if (!ok || v < lo || v > hi) { badFields.push(`“${el.value.trim()}” isn't a valid ${id === 'sl' ? 'stop loss' : id === 'tp' ? 'take profit' : id === 'pct' || id === 'max' ? 'odds' : id === 'noLast' ? 'last-seconds' : id} (${lo}–${hi}), kept ${prev}`); return prev; }
+  return v;
+}
 function readForm(){
+  badFields = [];
   const r = {on: cfg.on, side: $('#side').value,
-    pct: clamp($('#pct').value, 51, 99, 85), max: clamp($('#max').value, 51, 99, 95),
-    min: clamp($('#min').value, 1, 15, 3), lo: clamp($('#lo').value, 0, 14, 0),
-    gap: clamp($('#gap').value || 0, 0, 5000, 0),
-    stake: Math.max(1, Math.min(10000, Math.round((+$('#stake').value || 5) * 100) / 100)),
-    loss: Math.max(0, Math.min(100000, Math.round((+$('#loss').value || 0) * 100) / 100)),
-    sl: clamp($('#sl').value || 0, 0, 99, 0), tp: clamp($('#tp').value || 0, 0, 99, 0),
-    bsOn: $('#bsOn').checked, bs: clamp($('#bs').value || 0, 0, 5000, 0),
-    watch: $('#watch').checked, noLast: clamp($('#noLast').value, 3, 900, 20),
-    jumpOn: $('#jumpOn').checked, jumpAmt: clamp($('#jumpAmt').value, 1, 5000, 50), jumpSec: clamp($('#jumpSec').value, 10, 600, 60)};
+    pct: num('pct', 51, 99, cfg.pct, cfg.pct), max: num('max', 51, 99, cfg.max, cfg.max),
+    min: num('min', 1, 15, cfg.min, cfg.min), lo: num('lo', 0, 14, cfg.lo, 0),
+    gap: num('gap', 0, 5000, cfg.gap || 0, 0),
+    stake: num('stake', 1, 10000, cfg.stake, cfg.stake, true),
+    loss: num('loss', 0, 100000, cfg.loss, 0, true),
+    sl: num('sl', 0, 99, cfg.sl || 0, 0), tp: num('tp', 0, 99, cfg.tp || 0, 0),
+    bsOn: $('#bsOn').checked, bs: num('bs', 0, 5000, cfg.bs || 0, 0),
+    watch: $('#watch').checked, noLast: num('noLast', 3, 900, cfg.noLast ?? 20, cfg.noLast ?? 20),
+    jumpOn: $('#jumpOn').checked, jumpAmt: num('jumpAmt', 1, 5000, cfg.jumpAmt ?? 50, cfg.jumpAmt ?? 50), jumpSec: num('jumpSec', 10, 600, cfg.jumpSec ?? 60, cfg.jumpSec ?? 60)};
   if (r.max < r.pct) r.max = r.pct;
   if (r.lo >= r.min) r.lo = r.min - 1;
   r.txt = ruleTxt(r);
@@ -200,6 +212,7 @@ function armAsk(r){
   $('#armModal').classList.add('show');
 }
 function save(r){
+  if (badFields.length) { flash(badFields.join('. ') + '.'); badFields = []; }
   const res = N ? N.setCfg(JSON.stringify(r)) : 'ok';
   if (res === 'confirm') { armAsk(r); fillForm(cfg); return; } // more real money at stake: confirm first
   if (res !== 'ok') { flash(res); fillForm(cfg); return; }        // not saved: keep showing what is really running
