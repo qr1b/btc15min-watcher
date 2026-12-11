@@ -33,6 +33,42 @@ public class KeepAlivePlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** Save the auto-buy rule (with the stake, balance and fee it should use) and start or stop the native checker. */
+    @PluginMethod
+    public void config(PluginCall call) {
+        AutoBuy.prefs(getContext()).edit().putString("cfg", call.getData().toString()).apply();
+        AutoBuy.sync(getContext());
+        JSObject r = new JSObject();
+        r.put("running", AutoBuy.isRunning());
+        call.resolve(r);
+    }
+
+    /** Trades the native checker made since the last call (JSON array text), cleared on read. */
+    @PluginMethod
+    public void take(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("trades", AutoBuy.take(getContext()));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void status(PluginCall call) {
+        android.content.SharedPreferences p = AutoBuy.prefs(getContext());
+        JSObject r = new JSObject();
+        r.put("running", AutoBuy.isRunning());
+        r.put("done", p.getLong("done", 0));
+        r.put("lastAt", p.getLong("lastAt", 0));
+        r.put("lastUp", p.getFloat("lastUp", -1f));
+        r.put("lastDn", p.getFloat("lastDn", -1f));
+        r.put("err", p.getString("err", ""));
+        call.resolve(r);
+    }
+
+    @Override
+    public void load() {
+        AutoBuy.sync(getContext());
+    }
+
     @PluginMethod
     public void battery(PluginCall call) {
         JSObject r = new JSObject();

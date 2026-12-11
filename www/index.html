@@ -555,6 +555,7 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
             <span class="nw">and <input type="number" id="abMax" min="51" max="99" step="1" inputmode="numeric" aria-label="Highest odds to buy at, percent">%,</span>
             <span class="nw"><input type="number" id="abMin" min="1" max="15" step="1" inputmode="numeric" aria-label="Minutes left or less"> min or less left</span></div>
           <div class="hint">Once per window, at your paper stake, the first moment that side’s Polymarket odds are inside your range. Set the top to 99% for no upper limit. It fills like a normal paper order: 1–2 seconds later, against the real order book.</div>
+          <div class="hint" id="abStat" hidden></div>
         </details>
         <details id="ptMore" class="ptfold"><summary>Limit orders and auto-sell</summary>
           <div class="orow">Buy <select id="loSide" aria-label="Side"><option>Up</option><option>Down</option></select> if it drops to
@@ -2927,7 +2928,36 @@ pt.orders = Array.isArray(pt.orders) ? pt.orders : [];
 const abRule = () => ({on: store.get('abOn', false), side: store.get('abSide', 'lead'), pct: store.get('abPct', 85), max: Math.max(store.get('abPct', 85), store.get('abMax', 99)), min: store.get('abMin', 3)});
 const abTxt = r => `${r.side === 'lead' ? 'the leader' : r.side} at ${r.max >= 99 ? r.pct + '%+' : r.pct + '–' + r.max + '%'} with ${r.min} min or less left`;
 let abDone = store.get('abDone', 0);
+// in the Android app the rule runs natively (keeps going when Android pauses this page);
+// the page sends it the rule and collects the trades it makes
+const NAB = () => { try { const k = KA(); return k && k.config ? k : null; } catch { return null; } };
+let abCfgKey = '', abStat = null, abPulling = false;
+function pushAB(){
+  const k = NAB(); if (!k) return; const r = abRule();
+  const cfg = {on: r.on, side: r.side, pct: r.pct, max: r.max, min: r.min, stake: stakeOf(), balance: +balance().toFixed(2), fee: useFees ? FEE_RATE : 0,
+    tp: +store.get('tpPx', 0) / 100 || 0, sl: +store.get('slPx', 0) / 100 || 0, txt: abTxt(r)};
+  const key = JSON.stringify(cfg); if (key === abCfgKey) return; abCfgKey = key;
+  k.config(cfg).catch(() => { abCfgKey = ''; });
+}
+async function pullAB(){
+  const k = NAB(); if (!k || abPulling) return; abPulling = true;
+  try {
+    const got = JSON.parse((await k.take()).trades || '[]'); let n = 0;
+    for (const t of got) {
+      if (window.paperTrades.some(x => x.id === t.id)) continue;
+      window.paperTrades.push(t); n++;
+      if (t.w > abDone) { abDone = t.w; store.set('abDone', abDone); }
+      if (!document.hidden) flashMsg(`Auto-buy filled: ${t.side} ${money(t.stake)} at ${cents(t.ask)} · pays ${money(t.sh)} if ${t.side} wins.`);
+    }
+    if (n) save();
+    abStat = await k.status();
+    if (abStat.done > abDone) { abDone = abStat.done; store.set('abDone', abDone); }
+  } catch {} finally { abPulling = false; }
+}
+setInterval(pullAB, 2000); setTimeout(pullAB, 800);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pullAB(); });
 function runAuto(){
+  pushAB(); if (NAB()) return;
   const r = abRule(); if (!r.on || !cur || abDone === cur || !last || last.delayed) return;
   const left = cur + W - nowS(); if (left > r.min * 60 || left < 3) return;
   const side = r.side === 'lead' ? (last.up >= last.dn ? 'Up' : 'Down') : r.side, p = side === 'Up' ? last.up : last.dn;
@@ -3006,6 +3036,13 @@ function ptRender(){
   // open positions this window
   const open = T.filter(t => t.w === cur && !t.res && !t.closed);
   const ab = abRule();
+  { const e = $('#abStat'); if (e) { const st = abStat;
+      e.hidden = !(NAB() && ab.on && st);
+      if (!e.hidden) { const ago = st.lastAt ? Math.round((Date.now() - st.lastAt) / 1000) : null, pc = v => v > 0 ? Math.round(v * 100) + '%' : '--';
+        e.textContent = !st.running ? 'Background checker not running. Turn auto-buy off and on again.'
+          : st.err ? `Background checker problem: ${st.err}`
+          : ago == null ? `Background checker on. It starts checking ${ab.min} min before each close.`
+          : `Background checker on · last check ${ago < 90 ? ago + 's' : Math.round(ago / 60) + ' min'} ago: Up ${pc(st.lastUp)}, Down ${pc(st.lastDn)}`; } } }
   { const e = $('#abSum'); e.textContent = ab.on ? (abDone === cur ? 'Done this window' : 'On · ' + abTxt(ab).replace(/^the leader /, 'leader ').replace(' with ', ', ').replace(' min or less left', ' min left')) : 'Off'; e.classList.toggle('on', ab.on); }
   $('#ptPos').innerHTML = (ab.on ? `<div class="wait"><span>${abDone === cur ? 'Auto-buy done for this window' : 'Auto-buy armed: ' + abTxt(ab)}</span><button class="ghost" data-aboff>Turn off</button></div>` : '')
     + pt.orders.filter(o => o.w === cur).map(o => `<div class="wait"><span>Waiting: buy <b class="${o.side === 'Up' ? 'up' : 'dn'}">${o.side}</b> ${money(o.stake)} at ${cents(o.lim)} or less</span><button class="ghost" data-cancel="${o.id}">Cancel</button></div>`).join('') + open.map(t => { const v = markOf(t), pl = v == null ? null : v - t.stake;
