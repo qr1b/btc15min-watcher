@@ -61,6 +61,8 @@ public class KeepAlivePlugin extends Plugin {
         r.put("lastUp", p.getFloat("lastUp", -1f));
         r.put("lastDn", p.getFloat("lastDn", -1f));
         r.put("err", p.getString("err", ""));
+        r.put("src", p.getString("src", ""));
+        r.put("log", p.getString("log", "[]"));
         call.resolve(r);
     }
 

@@ -557,6 +557,7 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
             <span class="nw">to <input type="number" id="abLo" min="0" max="14" step="1" inputmode="numeric" aria-label="Fewest minutes left"> min left</span></div>
           <div class="hint">Once per window, at your paper stake, the first moment that side’s Polymarket odds are inside your range. Set the top to 99% for no upper limit, and the time to 0 to allow right up to the close. It fills like a normal paper order: 1–2 seconds later, against the real order book.</div>
           <div class="hint" id="abStat" hidden></div>
+          <details class="src" id="abLogBox" hidden><summary>Checker log</summary><div class="ai-log" id="abLog"></div></details>
         </details>
         <details id="ptMore" class="ptfold"><summary>Limit orders and auto-sell</summary>
           <div class="orow">Buy <select id="loSide" aria-label="Side"><option>Up</option><option>Down</option></select> if it drops to
@@ -2185,6 +2186,7 @@ function onStream(){
   if (!streamOk()) return;
   const v = streamQuote(); if (!v) return;
   accept(v, 'stream');
+  if (window.paperAuto) try { window.paperAuto(); } catch {}
   if (!wsRaf) wsRaf = requestAnimationFrame(() => { wsRaf = 0; render(); });
 }
 
@@ -2568,7 +2570,8 @@ let bgOn = false;
 // run in the background whenever background alerts or the paper auto-buy need it
 async function syncBg(){
   if (!FGS()) return;
-  const want = store.get('bgRun', false) || store.get('abOn', false);
+  const k0 = KA(), nativeAB = !!(k0 && k0.config);
+  const want = store.get('bgRun', false) || (store.get('abOn', false) && !nativeAB);
   if (want !== bgOn) { bgOn = want; await setBg(want); }
   try { const k = KA(); if (k) await k.set({on: want}); } catch {}
   battRow();
@@ -2968,6 +2971,7 @@ function runAuto(){
   announce(`Auto-buy: ${side} at ${(p * 100).toFixed(0)}% with ${mmss(Math.round(left))} left`, '', side === 'Down');
   buy(side, 'rule', null, null, abTxt(r));
 }
+window.paperAuto = () => runAuto();
 function runOrders(){
   let ch = false;
   runAuto();
@@ -3043,7 +3047,9 @@ function ptRender(){
         e.textContent = !st.running ? 'Background checker not running. Turn auto-buy off and on again.'
           : st.err ? `Background checker problem: ${st.err}`
           : ago == null ? `Background checker on. It starts checking ${ab.min} min before each close.`
-          : `Background checker on · last check ${ago < 90 ? ago + 's' : Math.round(ago / 60) + ' min'} ago: Up ${pc(st.lastUp)}, Down ${pc(st.lastDn)}`; } } }
+          : `Background checker on · ${st.src === 'live' ? 'live odds' : st.src === 'polled' ? 'polling (live feed down)' : 'odds'} · ${ago < 90 ? ago + 's' : Math.round(ago / 60) + ' min'} ago: Up ${pc(st.lastUp)}, Down ${pc(st.lastDn)}`; }
+    const lb = $('#abLogBox'); if (lb) { let lines = []; try { lines = JSON.parse(st && st.log || '[]'); } catch {}
+      lb.hidden = !(NAB() && lines.length); if (!lb.hidden && lb.open) $('#abLog').innerHTML = lines.slice().reverse().map(l => `<div>${l.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;')}</div>`).join(''); } } }
   { const e = $('#abSum'); e.textContent = ab.on ? (abDone === cur ? 'Done this window' : 'On · ' + abTxt(ab).replace(/^the leader /, 'leader ').replace(' with ', ', ').replace(' min or less left', ' min left')) : 'Off'; e.classList.toggle('on', ab.on); }
   $('#ptPos').innerHTML = (ab.on ? `<div class="wait"><span>${abDone === cur ? 'Auto-buy done for this window' : 'Auto-buy armed: ' + abTxt(ab)}</span><button class="ghost" data-aboff>Turn off</button></div>` : '')
     + pt.orders.filter(o => o.w === cur).map(o => `<div class="wait"><span>Waiting: buy <b class="${o.side === 'Up' ? 'up' : 'dn'}">${o.side}</b> ${money(o.stake)} at ${cents(o.lim)} or less</span><button class="ghost" data-cancel="${o.id}">Cancel</button></div>`).join('') + open.map(t => { const v = markOf(t), pl = v == null ? null : v - t.stake;

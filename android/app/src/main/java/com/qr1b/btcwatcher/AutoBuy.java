@@ -7,7 +7,6 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.PowerManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -16,130 +15,297 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
- * Paper auto-buy that runs in the app process itself, so it keeps working with the screen off,
- * when Android pauses the web page. The page sends the rule (config) and later collects any
- * trades made here (pending). Fills walk Polymarket's real order book, with the taker fee.
+ * Paper auto-buy that runs in the app process (inside WatchService), so it works with the
+ * screen off. During the chosen time window it follows Polymarket's live order-book feed and
+ * checks the rule on every update, falling back to polling if the feed drops. Fills walk the
+ * real book with the taker fee. The page collects the trades from "pending".
  */
 public final class AutoBuy {
     static final String PREFS = "autobuy";
     private static final long WINDOW_MS = 15 * 60 * 1000L;
 
-    private static Thread thread;
+    private static Thread loop;
     private static volatile boolean running;
-    private static PowerManager.WakeLock lock;
+    private static volatile Context appCtx;
+
+    // current window's market and live books
     private static long tokW = 0;
-    private static String upTok = null, dnTok = null;
+    private static String upTok, dnTok;
+    private static final Map<String, TreeMap<Double, Double>> bids = new java.util.HashMap<>(), asks = new java.util.HashMap<>();
+    private static final Map<String, Double> lastTrade = new java.util.HashMap<>();
+    private static volatile long feedAt = 0, statAt = 0, noteAt = 0, openedAt = 0;
+    private static volatile String src = "";
+    private static MiniWs ws;
+    private static Thread reader;
+    private static volatile boolean buying = false;
 
     private AutoBuy() { }
 
-    static SharedPreferences prefs(Context c) {
-        return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    static SharedPreferences prefs(Context c) { return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
+
+    static JSONObject cfg(Context c) {
+        try { return new JSONObject(prefs(c).getString("cfg", "{}")); } catch (Exception e) { return new JSONObject(); }
     }
 
-    /** Start or stop the loop to match the saved rule. */
-    static synchronized void sync(Context ctx) {
-        final Context app = ctx.getApplicationContext();
-        boolean on = false;
-        try { on = new JSONObject(prefs(app).getString("cfg", "{}")).optBoolean("on", false); } catch (Exception ignored) { }
-        if (on && thread == null) {
-            running = true;
-            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "btcwatcher:autobuy");
-                lock.setReferenceCounted(false);
-                lock.acquire();
-            }
-            thread = new Thread(() -> loop(app), "autobuy");
-            thread.start();
-        } else if (!on && thread != null) {
-            running = false;
-            thread.interrupt();
-            thread = null;
-            if (lock != null && lock.isHeld()) lock.release();
-            lock = null;
-        }
+    static boolean armed(Context c) { return cfg(c).optBoolean("on", false); }
+
+    /** Start or stop the background service to match the saved rule. */
+    static void sync(Context c) {
+        Context app = c.getApplicationContext();
+        if (armed(app)) { if (!WatchService.running()) WatchService.start(app); }
+        else if (WatchService.running()) WatchService.stop(app);
     }
 
-    static boolean isRunning() { return thread != null; }
+    static boolean isRunning() { return WatchService.running() && loop != null; }
 
-    private static void loop(Context app) {
+    static synchronized void startLoop(Context app) {
+        appCtx = app;
+        if (loop != null) return;
+        running = true;
+        loop = new Thread(() -> run(app), "autobuy");
+        loop.start();
+    }
+
+    static synchronized void stopLoop() {
+        running = false;
+        if (loop != null) loop.interrupt();
+        loop = null;
+        closeFeed();
+    }
+
+    // ---------- log the page can show ----------
+    static synchronized void log(Context c, String msg) {
+        SharedPreferences p = prefs(c);
+        try {
+            JSONArray a = new JSONArray(p.getString("log", "[]"));
+            if (a.length() > 0 && a.getString(a.length() - 1).endsWith("  " + msg)) return;
+            a.put(new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + "  " + msg);
+            JSONArray b = new JSONArray();
+            for (int i = Math.max(0, a.length() - 40); i < a.length(); i++) b.put(a.get(i));
+            p.edit().putString("log", b.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    // ---------- main loop: window timing, feed upkeep, polling fallback ----------
+    private static void run(Context app) {
         while (running) {
-            long wait = 2000;
-            try {
-                wait = step(app);
-                prefs(app).edit().remove("err").apply();
-            } catch (InterruptedException e) {
-                return;
-            } catch (Exception e) {
-                prefs(app).edit().putString("err", String.valueOf(e.getMessage())).putLong("errAt", System.currentTimeMillis()).apply();
-                wait = 4000;
+            long wait = 1000;
+            try { wait = step(app); }
+            catch (InterruptedException e) { return; }
+            catch (Exception e) {
+                prefs(app).edit().putString("err", String.valueOf(e.getMessage())).apply();
+                log(app, "problem: " + e.getMessage());
+                wait = 3000;
             }
-            try { Thread.sleep(Math.max(500, wait)); } catch (InterruptedException e) { return; }
+            try { Thread.sleep(Math.max(200, wait)); } catch (InterruptedException e) { return; }
         }
     }
 
-    /** One check; returns how long to wait before the next. */
+    private static String mmss(double s) { long t = Math.max(0, Math.round(s)); return String.format(Locale.US, "%d:%02d", t / 60, t % 60); }
+
     private static long step(Context app) throws Exception {
-        SharedPreferences p = prefs(app);
-        JSONObject cfg = new JSONObject(p.getString("cfg", "{}"));
-        if (!cfg.optBoolean("on", false)) return 5000;
+        JSONObject c = cfg(app);
+        if (!c.optBoolean("on", false)) { closeFeed(); return 5000; }
         long now = System.currentTimeMillis(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
         double left = (start + WINDOW_MS - now) / 1000.0;
-        int min = cfg.optInt("min", 3);
-        if (p.getLong("done", 0) == w) return Math.min(30000, (long) (left * 1000) + 1500);
-        if (left > min * 60) return Math.min(30000, (long) ((left - min * 60) * 1000) + 300);
-        int lo = Math.max(0, Math.min(cfg.optInt("lo", 0), min - 1));
-        if (left < Math.max(3, lo * 60)) return Math.min(30000, (long) (left * 1000) + 1500);
+        int hi = c.optInt("min", 3), lo = Math.max(0, Math.min(c.optInt("lo", 0), hi - 1));
+        double from = hi * 60.0, to = Math.max(3, lo * 60.0);
+        boolean done = prefs(app).getLong("done", 0) == w;
+        String rule = c.optString("txt", "your rule");
+        if (done || left < to) {
+            closeFeed();
+            if (now - noteAt > 20000) { noteAt = now; WatchService.show("Paper auto-buy armed", (done ? "Done this window" : "Window passed") + " · next window in " + mmss(left)); }
+            return Math.min(20000, (long) (left * 1000) + 1500);
+        }
+        if (left > from + 20) {
+            closeFeed();
+            if (now - noteAt > 20000) { noteAt = now; WatchService.show("Paper auto-buy armed", rule + " · starts in " + mmss(left - from)); }
+            return Math.min(20000, (long) ((left - from - 20) * 1000) + 200);
+        }
+        // from 20 s before the time window: market tokens and the live feed
+        if (tokW != w || upTok == null) { loadTokens(w); log(app, "window " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(start)) + ": market found"); }
+        if (ws == null || (!ws.open && now - openedAt > 8000)) { openedAt = now; openFeed(app); }
+        if (now - feedAt > 4000) { // feed quiet: poll the book instead
+            pollBooks();
+            if (!"polled".equals(src)) { src = "polled"; log(app, "live feed quiet, polling the order book"); }
+            evaluate(app);
+            return 1000;
+        }
+        return 1000;
+    }
 
-        if (tokW != w || upTok == null) loadTokens(w);
-        Quote up = quote(upTok), dn = quote(dnTok);
-        p.edit().putLong("lastAt", now).putFloat("lastUp", (float) up.mid).putFloat("lastDn", (float) dn.mid).apply();
-        if (!(up.mid > 0) || !(dn.mid > 0)) return 2000;
+    // ---------- live feed ----------
+    private static void openFeed(Context app) {
+        closeFeed();
+        final MiniWs s = new MiniWs();
+        ws = s;
+        final String u = upTok, d = dnTok;
+        reader = new Thread(() -> {
+            try {
+                s.connect("ws-subscriptions-clob.polymarket.com", "/ws/market");
+                s.send("{\"assets_ids\":[\"" + u + "\",\"" + d + "\"],\"type\":\"market\"}");
+                log(app, "live feed connected");
+                Thread ping = new Thread(() -> { while (s.open) { try { Thread.sleep(10000); s.send("PING"); } catch (Exception e) { return; } } });
+                ping.start();
+                String m;
+                while ((m = s.read()) != null) {
+                    if (m.isEmpty() || (m.charAt(0) != '{' && m.charAt(0) != '[')) continue;
+                    if (apply(m)) { feedAt = System.currentTimeMillis(); if (!"live".equals(src)) src = "live"; evaluate(app); }
+                }
+                if (ws == s) log(app, "live feed closed");
+            } catch (Exception e) {
+                if (ws == s) log(app, "live feed error: " + e.getMessage());
+            } finally { s.close(); }
+        }, "autobuy-feed");
+        reader.start();
+    }
 
-        String rule = cfg.optString("side", "lead");
-        String side = "lead".equals(rule) ? (up.mid >= dn.mid ? "Up" : "Down") : rule;
-        double pm = ("Up".equals(side) ? up.mid : dn.mid) * 100;
-        if (pm < cfg.optDouble("pct", 85) || pm > cfg.optDouble("max", 99)) return 2000;
+    private static void closeFeed() {
+        MiniWs s = ws; ws = null;
+        if (s != null) s.close();
+    }
 
-        // condition met: once per window, then fill 1-2 s later against the book at that moment
-        p.edit().putLong("done", w).apply();
-        double stake = cfg.optDouble("stake", 10), bal = cfg.optDouble("balance", 0) - pendingStake(p);
-        if (stake > bal + 1e-9) { notify(app, "Auto-buy skipped", "Not enough paper balance."); return 5000; }
-        Thread.sleep(1000 + (long) (Math.random() * 1000));
-        Quote q = quote("Up".equals(side) ? upTok : dnTok);
-        double fee = cfg.optDouble("fee", 0.07);
-        double rem = stake, sh = 0, pxs = 0; int levels = 0;
-        for (double[] l : q.asks) {
-            double c = l[0] + fee * l[0] * (1 - l[0]), use = Math.min(rem, l[1] * c);
+    private static synchronized boolean apply(String text) throws Exception {
+        boolean changed = false;
+        Object root = text.charAt(0) == '[' ? new JSONArray(text) : new JSONObject(text);
+        JSONArray list = root instanceof JSONArray ? (JSONArray) root : new JSONArray().put(root);
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject m = list.optJSONObject(i); if (m == null) continue;
+            String ev = m.optString("event_type", "");
+            if ("book".equals(ev)) {
+                String id = m.optString("asset_id");
+                bids.put(id, levels(m.optJSONArray("bids")));
+                asks.put(id, levels(m.optJSONArray("asks")));
+                double lt = m.optDouble("last_trade_price", -1); if (lt > 0) lastTrade.put(id, lt);
+                changed = true;
+            } else if ("price_change".equals(ev)) {
+                JSONArray ch = m.optJSONArray("price_changes");
+                if (ch == null) { ch = m.optJSONArray("changes"); }
+                if (ch == null) continue;
+                for (int k = 0; k < ch.length(); k++) {
+                    JSONObject x = ch.getJSONObject(k);
+                    String id = x.optString("asset_id", m.optString("asset_id"));
+                    TreeMap<Double, Double> side = x.optString("side").toUpperCase(Locale.US).startsWith("B") ? bids.get(id) : asks.get(id);
+                    if (side == null) continue;
+                    double px = x.optDouble("price", 0), sz = x.optDouble("size", 0);
+                    if (sz > 0) side.put(px, sz); else side.remove(px);
+                    changed = true;
+                }
+            } else if ("last_trade_price".equals(ev)) {
+                lastTrade.put(m.optString("asset_id"), m.optDouble("price", -1));
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static TreeMap<Double, Double> levels(JSONArray a) {
+        TreeMap<Double, Double> t = new TreeMap<>();
+        if (a != null) for (int i = 0; i < a.length(); i++) {
+            JSONObject l = a.optJSONObject(i); if (l == null) continue;
+            double px = l.optDouble("price", 0), sz = l.optDouble("size", 0);
+            if (px > 0 && sz > 0) t.put(px, sz);
+        }
+        return t;
+    }
+
+    private static void pollBooks() throws Exception {
+        for (String id : new String[]{upTok, dnTok}) {
+            JSONObject b = new JSONObject(get("https://clob.polymarket.com/book?token_id=" + id));
+            synchronized (AutoBuy.class) {
+                bids.put(id, levels(b.optJSONArray("bids")));
+                asks.put(id, levels(b.optJSONArray("asks")));
+                double lt = b.optDouble("last_trade_price", -1); if (lt > 0) lastTrade.put(id, lt);
+            }
+        }
+    }
+
+    /** Same midpoint rule as the app: (best bid + best ask) / 2, or the last trade when the spread is over 10¢. */
+    private static synchronized double mid(String id) {
+        TreeMap<Double, Double> a = asks.get(id), b = bids.get(id);
+        Double ask = a == null || a.isEmpty() ? null : a.firstKey(), bid = b == null || b.isEmpty() ? null : b.lastKey();
+        Double lt = lastTrade.get(id);
+        if (ask != null && bid != null && ask - bid <= 0.1 + 1e-9) return (ask + bid) / 2;
+        if (lt != null && lt > 0) return lt;
+        if (ask != null && bid != null) return (ask + bid) / 2;
+        return -1;
+    }
+
+    // ---------- the rule, checked on every live update ----------
+    private static void evaluate(Context app) {
+        if (buying || upTok == null) return;
+        JSONObject c = cfg(app);
+        if (!c.optBoolean("on", false)) return;
+        long now = System.currentTimeMillis(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
+        if (start / 1000 != tokW) return;
+        double left = (start + WINDOW_MS - now) / 1000.0;
+        int hi = c.optInt("min", 3), lo = Math.max(0, Math.min(c.optInt("lo", 0), hi - 1));
+        double up = mid(upTok), dn = mid(dnTok);
+        if (now - statAt > 1000) {
+            statAt = now;
+            prefs(app).edit().putLong("lastAt", now).putFloat("lastUp", (float) up).putFloat("lastDn", (float) dn).putString("src", src).remove("err").apply();
+            if (now - noteAt > 3000 && up > 0) { noteAt = now; WatchService.show("Paper auto-buy watching · " + (("live".equals(src)) ? "live odds" : "polling"),
+                String.format(Locale.US, "Up %.0f%% · Down %.0f%% · %s left · %s", up * 100, dn * 100, mmss(left), c.optString("txt", ""))); }
+        }
+        if (!(up > 0) || !(dn > 0)) return;
+        if (left > hi * 60 || left < Math.max(3, lo * 60)) return;
+        if (prefs(app).getLong("done", 0) == w) return;
+        String rule = c.optString("side", "lead");
+        String side = "lead".equals(rule) ? (up >= dn ? "Up" : "Down") : rule;
+        double pm = ("Up".equals(side) ? up : dn) * 100;
+        if (pm < c.optDouble("pct", 85) || pm > c.optDouble("max", 99)) return;
+        buying = true;
+        prefs(app).edit().putLong("done", w).apply();
+        log(app, String.format(Locale.US, "rule met: %s at %.1f%% with %s left (%s odds)", side, pm, mmss(left), src));
+        final String fs = side; final double fpm = pm;
+        new Thread(() -> { try { fill(app, c, fs, fpm, w, start); } catch (Exception e) { log(app, "fill failed: " + e.getMessage()); } finally { buying = false; } }, "autobuy-fill").start();
+    }
+
+    private static void fill(Context app, JSONObject c, String side, double pm, long w, long start) throws Exception {
+        SharedPreferences p = prefs(app);
+        double stake = c.optDouble("stake", 10), bal = c.optDouble("balance", 0) - pendingStake(p);
+        if (stake > bal + 1e-9) { log(app, "skipped: not enough paper balance"); notify(app, "Auto-buy skipped", "Not enough paper balance."); return; }
+        Thread.sleep(1000 + (long) (Math.random() * 1000)); // a real order takes a moment to land
+        String tok = "Up".equals(side) ? upTok : dnTok;
+        if (System.currentTimeMillis() - feedAt > 3000) pollBooks();
+        List<double[]> book = new ArrayList<>();
+        synchronized (AutoBuy.class) { TreeMap<Double, Double> a = asks.get(tok); if (a != null) for (Map.Entry<Double, Double> e : a.entrySet()) book.add(new double[]{e.getKey(), e.getValue()}); }
+        double fee = c.optDouble("fee", 0.07), rem = stake, sh = 0, pxs = 0; int levels = 0;
+        for (double[] l : book) {
+            double cost = l[0] + fee * l[0] * (1 - l[0]), use = Math.min(rem, l[1] * cost);
             if (use <= 0) continue;
-            double qn = use / c; sh += qn; pxs += qn * l[0]; rem -= use; levels++;
+            double q = use / cost; sh += q; pxs += q * l[0]; rem -= use; levels++;
             if (rem <= 1e-6) break;
         }
-        if (sh <= 0) { notify(app, "Auto-buy missed", "No asks to buy " + side + " from."); return 5000; }
+        if (sh <= 0) { log(app, "missed: no asks for " + side); notify(app, "Auto-buy missed", "No asks to buy " + side + " from."); return; }
         double spent = stake - Math.max(0, rem), px = pxs / sh;
         long leftNow = Math.max(0, Math.round((start + WINDOW_MS - System.currentTimeMillis()) / 1000.0));
         JSONObject t = new JSONObject();
         t.put("id", "n" + Long.toString(System.currentTimeMillis(), 36));
-        t.put("w", w); t.put("side", side); t.put("ask", px); t.put("top", q.asks.isEmpty() ? px : q.asks.get(0)[0]);
+        t.put("w", w); t.put("side", side); t.put("ask", px); t.put("top", book.get(0)[0]);
         t.put("c", spent / sh); t.put("stake", spent); t.put("sh", sh); t.put("t", System.currentTimeMillis() / 1000.0);
         t.put("left", leftNow); t.put("ai", JSONObject.NULL); t.put("res", JSONObject.NULL); t.put("closed", false); t.put("out", 0);
-        t.put("auto", false); t.put("rule", cfg.optString("txt", "auto-buy rule")); t.put("lim", JSONObject.NULL); t.put("lv", levels);
-        t.put("tp", cfg.optDouble("tp", 0) > 0 ? cfg.optDouble("tp") : JSONObject.NULL);
-        t.put("sl", cfg.optDouble("sl", 0) > 0 ? cfg.optDouble("sl") : JSONObject.NULL);
+        t.put("auto", false); t.put("rule", c.optString("txt", "auto-buy rule")); t.put("lim", JSONObject.NULL); t.put("lv", levels);
+        t.put("tp", c.optDouble("tp", 0) > 0 ? c.optDouble("tp") : JSONObject.NULL);
+        t.put("sl", c.optDouble("sl", 0) > 0 ? c.optDouble("sl") : JSONObject.NULL);
         t.put("native", true);
         synchronized (AutoBuy.class) {
             JSONArray pend = new JSONArray(p.getString("pending", "[]"));
             pend.put(t);
             p.edit().putString("pending", pend.toString()).apply();
         }
-        notify(app, "Auto-buy: " + side + " at " + Math.round(pm) + "%",
-            String.format(Locale.US, "Paper bought $%.2f at %.1f¢ with %d:%02d left · pays $%.2f if %s wins", spent, px * 100, leftNow / 60, leftNow % 60, sh, side));
-        return 5000;
+        String body = String.format(Locale.US, "Paper bought $%.2f at %.1f¢ with %s left · pays $%.2f if %s wins", spent, px * 100, mmss(leftNow), sh, side);
+        log(app, "bought: " + body);
+        notify(app, "Auto-buy: " + side + " at " + Math.round(pm) + "%", body);
     }
 
     private static double pendingStake(SharedPreferences p) {
@@ -165,31 +331,9 @@ public final class AutoBuy {
             if (outs.getString(i).toLowerCase(Locale.US).contains("up")) u = toks.getString(i); else d = toks.getString(i);
         }
         if (u == null || d == null) throw new Exception("market tokens missing");
-        upTok = u; dnTok = d; tokW = w;
-    }
-
-    static final class Quote { double mid = -1; List<double[]> asks = new ArrayList<>(); }
-
-    /** Same midpoint rule as the app: (best bid + best ask) / 2, or the last trade when the spread is over 10¢. */
-    private static Quote quote(String token) throws Exception {
-        JSONObject b = new JSONObject(get("https://clob.polymarket.com/book?token_id=" + token));
-        Quote q = new Quote();
-        double ask = 2, bid = -1;
-        JSONArray as = b.optJSONArray("asks"), bs = b.optJSONArray("bids");
-        if (as != null) for (int i = 0; i < as.length(); i++) {
-            JSONObject l = as.getJSONObject(i); double px = l.optDouble("price", 0), sz = l.optDouble("size", 0);
-            if (px > 0 && sz > 0) { q.asks.add(new double[]{px, sz}); ask = Math.min(ask, px); }
-        }
-        if (bs != null) for (int i = 0; i < bs.length(); i++) {
-            JSONObject l = bs.getJSONObject(i); double px = l.optDouble("price", 0), sz = l.optDouble("size", 0);
-            if (px > 0 && sz > 0) bid = Math.max(bid, px);
-        }
-        q.asks.sort((x, y) -> Double.compare(x[0], y[0]));
-        double lt = b.optDouble("last_trade_price", -1);
-        if (ask <= 1 && bid > 0 && ask - bid <= 0.1 + 1e-9) q.mid = (ask + bid) / 2;
-        else if (lt > 0) q.mid = lt;
-        else if (ask <= 1 && bid > 0) q.mid = (ask + bid) / 2;
-        return q;
+        synchronized (AutoBuy.class) { bids.clear(); asks.clear(); lastTrade.clear(); }
+        closeFeed();
+        upTok = u; dnTok = d; tokW = w; feedAt = 0;
     }
 
     private static void notify(Context app, String title, String body) {
