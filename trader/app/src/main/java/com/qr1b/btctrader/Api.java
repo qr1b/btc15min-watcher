@@ -93,6 +93,7 @@ final class Api {
         c.setRequestProperty("Accept", "application/json");
         c.setRequestProperty("User-Agent", "btc15m-trader/1");
         c.setRequestProperty("poly-correlation-id", UUID.randomUUID().toString());
+        c.setRequestProperty("Connection", "close"); // never reuse a connection (a reused stale one can resend an order)
         if (headers != null) for (String[] h : headers) c.setRequestProperty(h[0], h[1]);
         try {
             if (body != null) {

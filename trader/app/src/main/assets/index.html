@@ -101,7 +101,7 @@ a{color:var(--acc)}
     <span class="l">Loss limit</span><span class="c"><span>$</span><input type="number" id="loss" min="0" max="100000" inputmode="decimal"><span class="w">per day</span></span>
   </div>
   <div class="warnbox" id="cfgWarn"></div>
-  <div class="hint">One real order per window, the first moment the odds, time left and cushion all match. It's a limit order that fills right away or cancels, and it never pays more than 2¢ above the current ask or 2¢ above your top %. If it doesn't fill it tries up to 3 times. If an order's result is ever unclear (lost connection, server error), it never sends another one that window. The loss limit counts trades that haven't settled yet as lost, and stops new orders for the rest of the day once the next one could go past it.</div>
+  <div class="hint">One real order per window, the first moment the odds, time left and cushion all match. It's a limit order that fills right away or cancels, and it never pays more than 2¢ above the current ask, 2¢ above your top %, or 3¢ above the odds it matched, and it skips thin markets (buyers and sellers more than 10¢ apart). If it doesn't fill it tries up to 3 times. If an order's result is ever unclear (lost connection, server error), it never sends another one that window. The loss limit counts trades that haven't settled yet as lost, and stops new orders for the rest of the day once the next one could go past it.</div>
 </section>
 
 <section class="card">
@@ -187,7 +187,7 @@ function fillForm(r){
   $('#ruleTxt').textContent = ruleTxt(r);
   const w = [];
   if (!(r.loss > 0)) w.push('No daily loss limit set. Set one so a bad run can’t keep trading all day.');
-  else if (r.loss < r.stake) w.push('Your daily loss limit is lower than your stake, so it will never place a trade.');
+  else if (r.loss < r.stake * 1.02 + 0.05) w.push('Your daily loss limit needs to be a little above your stake (room for fees), or it will never place a trade.');
   if (r.watch) w.push('Watch only is on: no real orders will be placed.');
   if (r.jumpOn && r.jumpAmt < 15) w.push(`A $${r.jumpAmt} jump limit is very tight: Bitcoin often moves that much in a minute, so it may rarely trade.`);
   if (r.max >= 97) w.push('Buying at 97%+ risks a lot to win a little: one loss wipes out many wins.');

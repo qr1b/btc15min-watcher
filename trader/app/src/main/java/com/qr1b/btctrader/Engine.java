@@ -65,11 +65,11 @@ final class Engine {
     private static volatile boolean mapGuess = false; // true when the Up side was assumed, not read from the market
 
     // per-window order state
-    private static volatile long attemptsW = 0, retryAt = 0, waitLogW = 0, capLogW = 0, lossLogDay = 0, balLogW = 0;
+    private static volatile long attemptsW = 0, retryAt = 0, waitLogW = 0, capLogW = 0, spreadLogW = 0, lossLogDay = 0, balLogW = 0;
     private static volatile int attempts = 0;
     private static volatile boolean busy = false, selling = false;
     private static volatile String exitId = "";
-    private static volatile int exitTries = 0;
+    private static volatile int exitTries = 0, exitRejects = 0;
     private static volatile long exitRetryAt = 0, exitLogAt = 0, stopSeenAt = 0;
 
     // account
@@ -355,7 +355,12 @@ final class Engine {
         if (q == null) return Double.NaN;
         double b = q[0], a = q[1], lt = q[2];
         if (!Double.isNaN(a) && !Double.isNaN(b) && a - b <= 0.1 + 1e-9) return (a + b) / 2;
-        if (!Double.isNaN(lt) && lt > 0) return lt;
+        if (!Double.isNaN(lt) && lt > 0) {
+            // an old last trade outside today's bid/ask isn't the price: keep it inside the book
+            if (!Double.isNaN(b)) lt = Math.max(lt, b);
+            if (!Double.isNaN(a)) lt = Math.min(lt, a);
+            return lt;
+        }
         if (!Double.isNaN(a) && !Double.isNaN(b)) return (a + b) / 2;
         return Double.NaN;
     }
@@ -410,10 +415,12 @@ final class Engine {
                     double p = pl.optDouble("value", pl.optDouble("price", 0));
                     if (!(p > 0)) continue;
                     long ts = pl.optLong("timestamp", Api.now());
-                    clPx = p; clAt = Api.now();
-                    synchronized (clHist) { clHist.addLast(new double[]{clAt, p}); while (!clHist.isEmpty() && clAt - clHist.peekFirst()[0] > 10 * 60 * 1000) clHist.removeFirst(); }
+                    if (ts > 0 && ts < 100000000000L) ts *= 1000; // seconds → ms
                     long w = ts / WINDOW_MS * WINDOW_MS / 1000;
                     if (ts - w * 1000 <= 3000) synchronized (clStart) { if (!clStart.containsKey(w)) { clStart.put(w, p); if (clStart.size() > 8) clStart.remove(java.util.Collections.min(clStart.keySet())); } }
+                    if (Math.abs(Api.now() - ts) > 15000) continue; // a replayed old price, not the current one
+                    clPx = p; clAt = Api.now();
+                    synchronized (clHist) { clHist.addLast(new double[]{clAt, p}); while (!clHist.isEmpty() && clAt - clHist.peekFirst()[0] > 10 * 60 * 1000) clHist.removeFirst(); }
                 }
             } catch (Exception e) {
                 if (clWs == s) log(app, "Bitcoin price feed: " + e.getMessage());
@@ -547,9 +554,15 @@ final class Engine {
             if (sideLogW != -w) { sideLogW = -w; log(app, "odds in range, waiting to confirm which side is Up (checking against Polymarket's main market)"); }
             return;
         }
-        double cap = Math.min(0.99, c.optDouble("max", 99) / 100 + 0.02);
+        // thin market: with buyers and sellers more than 10¢ apart the odds figure isn't reliable
+        double sideBid = "Up".equals(side) ? o[4] : o[5];
+        if (!Double.isNaN(ask) && (Double.isNaN(sideBid) || ask - sideBid > 0.10 + 1e-9)) {
+            if (spreadLogW != w) { spreadLogW = w; log(app, String.format(Locale.US, "%s odds in range but the market is thin (bid %s, ask %s), waiting for a tighter market", side, Double.isNaN(sideBid) ? "none" : cents(sideBid), cents(ask))); }
+            return;
+        }
+        double cap = Math.min(0.99, Math.min(c.optDouble("max", 99) / 100 + 0.02, pm / 100 + 0.03));
         if (Double.isNaN(ask) || ask <= 0 || ask > cap) {
-            if (capLogW != w) { capLogW = w; log(app, String.format(Locale.US, "%s odds in range but the ask (%s) is above your cap (%s), still checking", side, Double.isNaN(ask) ? "none" : cents(ask), cents(cap))); }
+            if (capLogW != w) { capLogW = w; log(app, String.format(Locale.US, "%s odds in range but the ask (%s) is above %s (your top %% + 2¢, or the odds + 3¢), still checking", side, Double.isNaN(ask) ? "none" : cents(ask), cents(cap))); }
             return;
         }
         double stake = c.optDouble("stake", 5);
@@ -631,7 +644,8 @@ final class Engine {
                 log(app, "the app stopped while a sell was being sent; auto-sell is off for that trade, check Polymarket");
                 notify(app, "Auto-trader: check your Polymarket position", "The app stopped while a sell for " + f.optString("side") + " was being sent.");
             } else {
-                unknownBuy(app, Keys.load(app), p, f, "the app stopped while the order was being sent");
+                boolean over = Api.now() > (f.optLong("w") + 900) * 1000L - 2000;
+                unknownBuy(app, over ? null : Keys.load(app), p, f, "the app stopped while the order was being sent");
             }
         } catch (Exception e) { clearInflight(p); }
     }
@@ -660,7 +674,7 @@ final class Engine {
             return;
         }
         Keys.Creds k = Keys.load(app);
-        if (k == null) { log(app, "no API key, can't trade"); return; }
+        if (k == null) { log(app, "no API key, can't trade"); markDone(p, w); return; }
         // last look before sending: STOP pressed or switched to watch-only since the decision
         JSONObject cur = cfg(app);
         if (!cur.optBoolean("on", false) || cur.optBoolean("watch", false)) { log(app, "order not sent: auto-trade was turned off"); return; }
@@ -763,7 +777,7 @@ final class Engine {
         // from the other side, the exchange quoted it in side terms: read it that way.
         if (Double.isNaN(sidePx) || sidePx > limit + 0.005) {
             double other = 1 - sidePx;
-            if (!Double.isNaN(other) && other <= limit + 0.005) sidePx = other;
+            if (!Double.isNaN(other) && other > 0 && other <= limit + 0.005) sidePx = other;
             else { log(app, "fill price looked wrong (" + longAvg + "), recording it at your limit " + cents(limit)); sidePx = limit; }
         }
         double cost = filled * sidePx;
@@ -807,6 +821,7 @@ final class Engine {
             if (!Double.isNaN(held) && held >= 1) {
                 double limit = f.optDouble("limit", 0.99), longAvg;
                 double sidePx = !Double.isNaN(cost) && cost > 0 ? cost / held : limit;
+                if (!(sidePx > 0 && sidePx < 1)) sidePx = limit;
                 longAvg = f.optBoolean("long", true) ? sidePx : 1 - sidePx;
                 recordBuy(app, p, f, "r" + Api.now(), Math.floor(held + 1e-9), longAvg, 0, " (found in your positions)");
                 return;
@@ -923,7 +938,7 @@ final class Engine {
         if (t == null) { stopSeenAt = 0; return; }
         long now = Api.now();
         String id = t.optString("id"), side = t.optString("side");
-        if (!id.equals(exitId)) { exitId = id; exitTries = 0; exitRetryAt = 0; stopSeenAt = 0; }
+        if (!id.equals(exitId)) { exitId = id; exitTries = 0; exitRejects = 0; exitRetryAt = 0; stopSeenAt = 0; }
         if (now < exitRetryAt) return;
         boolean up = "Up".equals(side);
         double mid = up ? o[0] : o[1], bid = up ? o[4] : o[5];
@@ -994,7 +1009,7 @@ final class Engine {
             if (e.code >= 500 || e.code == 408) { sellUnknown(app, p, id, side, "server error " + e.getMessage()); return; }
             clearInflight(p);
             log(app, "sell rejected: " + e.getMessage());
-            if (exitTries >= 5) { editTrade(app, id, x -> x.put("exitDone", true)); notify(app, "Auto-sell failed", side + ": " + e.getMessage() + ". Check Polymarket."); }
+            if (++exitRejects >= 5) { editTrade(app, id, x -> x.put("exitDone", true)); notify(app, "Auto-sell failed", side + ": " + e.getMessage() + ". Check Polymarket."); }
             else exitRetryAt = Api.now() + 1500;
             return;
         } catch (Exception e) {
@@ -1052,7 +1067,7 @@ final class Engine {
             return;
         }
         double longAvg = longNotional / got, px = isLong ? longAvg : 1 - longAvg;
-        if (Double.isNaN(px) || px < limit - 0.005) { double other = 1 - px; px = !Double.isNaN(other) && other >= limit - 0.005 ? other : limit; }
+        if (Double.isNaN(px) || px < limit - 0.005 || px > 1) { double other = 1 - px; px = !Double.isNaN(other) && other >= limit - 0.005 && other <= 1 ? other : limit; }
         final double fgot = got, fpx = px, ffees = fees;
         final boolean[] all = {false};
         final double[] tot = {0};
@@ -1200,13 +1215,30 @@ final class Engine {
         Keys.Creds k = Keys.load(app);
         if (k != null) {
             try {
-                JSONObject r = new JSONObject(Api.auth(k, "POST", "/v1/orders/open/cancel", new JSONObject()));
-                JSONArray ids = r.optJSONArray("canceledOrderIds");
-                res += " Cancelled " + (ids == null ? 0 : ids.length()) + " open order(s).";
+                JSONArray slugs = mySlugs(app);
+                if (slugs.length() > 0) {
+                    JSONObject r = new JSONObject(Api.auth(k, "POST", "/v1/orders/open/cancel", new JSONObject().put("slugs", slugs)));
+                    JSONArray ids = r.optJSONArray("canceledOrderIds");
+                    res += " Cancelled " + (ids == null ? 0 : ids.length()) + " open order(s) in its markets.";
+                }
             } catch (Exception e) { res += " Couldn't cancel open orders: " + e.getMessage(); }
         }
         log(app, "STOP: " + res);
         return res;
+    }
+
+    /** Markets this app traded or is watching in the last hour (STOP cancels orders only in these). */
+    private static JSONArray mySlugs(Context app) {
+        java.util.LinkedHashSet<String> s = new java.util.LinkedHashSet<>();
+        synchronized (Engine.class) { if (upSlug != null) s.add(upSlug); if (dnSlug != null) s.add(dnSlug); }
+        try {
+            JSONArray a = new JSONArray(prefs(app).getString("trades", "[]"));
+            long since = Api.now() / 1000 - 3600;
+            for (int i = 0; i < a.length(); i++) { JSONObject t = a.getJSONObject(i); if (t.optLong("w") >= since && !t.optString("slug").isEmpty()) s.add(t.optString("slug")); }
+        } catch (Exception ignored) { }
+        JSONArray r = new JSONArray();
+        for (String x : s) r.put(x);
+        return r;
     }
 
     // ---------- screen ----------

@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
                     double stake = c.optDouble("stake", 0), loss = c.optDouble("loss", 0);
                     if (!(stake >= 1) || stake > 10000) return "Set a stake between $1 and $10,000.";
                     if (!(loss > 0)) return "Set a daily loss limit before trading real money.";
-                    if (loss < stake) return "Your daily loss limit is lower than your stake, so it could never trade. Raise the limit or lower the stake.";
+                    if (loss < stake * 1.02 + 0.05) return "Your daily loss limit must be a little above your stake (it leaves room for fees), or it could never trade. Raise the limit or lower the stake.";
                     // Real money with more at stake than what was last confirmed needs the confirm screen again
                     boolean riskier = !old.optBoolean("on") || old.optBoolean("watch")
                         || stake > old.optDouble("stake", 0) + 1e-9 || loss > old.optDouble("loss", 0) + 1e-9;
