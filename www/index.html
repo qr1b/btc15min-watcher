@@ -321,11 +321,11 @@ li.nodata{display:none!important}
 #welcome .dots{display:flex;gap:6px;margin:18px 0}
 #welcome .dots i{width:8px;height:8px;border-radius:9px;background:var(--track)}#welcome .dots i.on{background:var(--accent);width:22px}
 #welcome .btns{display:flex;justify-content:space-between;align-items:center}
-#ptMore summary{font-size:13px;color:var(--mute);cursor:pointer;font-weight:600}
-#ptMore .orow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:14px}
-#ptMore select,#ptMore input{font:inherit;font-size:15px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px}
-#ptMore input{width:64px}#ptMore input[type=checkbox]{width:18px;padding:0}.abon{font-weight:600}.abrow input[type=number]{width:56px}.abrow .nw{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.abrow+.abrow{margin-top:6px}
-#ptMore .hint{margin-top:6px}
+#abBox summary,#ptMore summary{font-size:13px;color:var(--mute);cursor:pointer;font-weight:600}
+#abBox .orow,#ptMore .orow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:14px}
+#abBox select,#abBox input,#ptMore select,#ptMore input{font:inherit;font-size:15px;color:var(--ink);background:var(--inner);border:1px solid var(--edge);border-radius:10px;padding:6px 8px}
+#abBox input,#ptMore input{width:64px}#abBox input[type=checkbox]{width:18px;padding:0}.abon{font-weight:600}.abrow input[type=number]{width:56px}.abrow .nw{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.abrow+.abrow{margin-top:6px}
+#abBox .hint,#ptMore .hint{margin-top:6px}
 .ptpos div.wait{background:transparent;border:1px dashed var(--edge)}
 .ptk{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
 .ptk div{background:var(--inner);border-radius:12px;padding:8px 10px;min-width:0}
@@ -472,6 +472,13 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
 
 .ctx{margin-top:10px}.ctx div{font-size:12.5px;padding:7px 10px}.ctx b{font-weight:600;text-align:right}
 .ctx div.warn{background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.ptfold>summary{list-style:none;display:flex;align-items:center;gap:7px}
+.ptfold>summary::-webkit-details-marker{display:none}
+.ptfold>summary::before{content:"";flex:none;border-left:5px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s}
+.ptfold[open]>summary::before{transform:rotate(90deg)}
+.ptfold+.ptfold{margin-top:-2px}
+.absum{margin-left:auto;font-weight:500;font-size:12px;padding:2px 9px;border-radius:99px;background:var(--inner);max-width:65%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.absum.on{color:var(--up);background:color-mix(in srgb,var(--up) 14%,transparent)}
 .confetti{position:fixed;inset:0;width:100%;height:100%;z-index:69;pointer-events:none}
 .lossglow{position:fixed;inset:0;z-index:68;pointer-events:none;box-shadow:inset 0 0 90px 10px rgba(238,63,103,.55);animation:glow 1.2s ease-out forwards}
 @keyframes glow{from{opacity:0}25%{opacity:1}to{opacity:0}}
@@ -540,13 +547,15 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
           <button class="pbuy up" id="ptUp">Buy Up<small id="ptUpS">--</small></button>
           <button class="pbuy dn" id="ptDn">Buy Down<small id="ptDnS">--</small></button>
         </div>
-        <details id="ptMore"><summary>Auto-buy, limit orders and auto-sell</summary>
+        <details id="abBox" class="ptfold"><summary><span>Auto-buy</span><span class="absum" id="abSum">Off</span></summary>
           <div class="orow abrow"><label class="abon"><input type="checkbox" id="abOn"> Auto-buy</label>
             <select id="abSide" aria-label="Which side to auto-buy"><option value="lead">the leader</option><option value="Up">Up</option><option value="Down">Down</option></select></div>
           <div class="orow abrow"><span class="nw">between <input type="number" id="abPct" min="51" max="99" step="1" inputmode="numeric" aria-label="Lowest odds to buy at, percent">%</span>
             <span class="nw">and <input type="number" id="abMax" min="51" max="99" step="1" inputmode="numeric" aria-label="Highest odds to buy at, percent">%,</span>
             <span class="nw"><input type="number" id="abMin" min="1" max="15" step="1" inputmode="numeric" aria-label="Minutes left or less"> min or less left</span></div>
           <div class="hint">Once per window, at your paper stake, the first moment that side’s Polymarket odds are inside your range. Set the top to 99% for no upper limit. It fills like a normal paper order: 1–2 seconds later, against the real order book.</div>
+        </details>
+        <details id="ptMore" class="ptfold"><summary>Limit orders and auto-sell</summary>
           <div class="orow">Buy <select id="loSide" aria-label="Side"><option>Up</option><option>Down</option></select> if it drops to
             <input type="number" id="loPx" min="1" max="99" step="1" inputmode="numeric" aria-label="Limit price in cents">¢ <button class="ghost" id="loGo">Place</button></div>
           <div class="hint">Fills at your stake if the ask reaches your price before this window ends, otherwise it’s cancelled.</div>
@@ -2973,6 +2982,7 @@ function ptRender(){
   // open positions this window
   const open = T.filter(t => t.w === cur && !t.res && !t.closed);
   const ab = abRule();
+  { const e = $('#abSum'); e.textContent = ab.on ? (abDone === cur ? 'Done this window' : 'On · ' + abTxt(ab).replace(/^the leader /, 'leader ').replace(' with ', ', ').replace(' min or less left', ' min left')) : 'Off'; e.classList.toggle('on', ab.on); }
   $('#ptPos').innerHTML = (ab.on ? `<div class="wait"><span>${abDone === cur ? 'Auto-buy done for this window' : 'Auto-buy armed: ' + abTxt(ab)}</span><button class="ghost" data-aboff>Turn off</button></div>` : '')
     + pt.orders.filter(o => o.w === cur).map(o => `<div class="wait"><span>Waiting: buy <b class="${o.side === 'Up' ? 'up' : 'dn'}">${o.side}</b> ${money(o.stake)} at ${cents(o.lim)} or less</span><button class="ghost" data-cancel="${o.id}">Cancel</button></div>`).join('') + open.map(t => { const v = markOf(t), pl = v == null ? null : v - t.stake;
     return `<div><span><b class="${t.side === 'Up' ? 'up' : 'dn'}">${t.side}</b> ${money(t.stake)} at ${cents(t.ask)} · pays ${money(t.sh)}${t.tp || t.sl ? ` · auto-sell ${t.tp ? '≥' + cents(t.tp) : ''}${t.tp && t.sl ? ' / ' : ''}${t.sl ? '≤' + cents(t.sl) : ''}` : ''} · now ${v == null ? '--' : `<span class="${pl >= 0 ? 'pt-up' : 'pt-dn'}">${signed(pl)}</span>`}</span><button class="ghost" data-sell="${t.id}">Sell</button></div>`; }).join('');
