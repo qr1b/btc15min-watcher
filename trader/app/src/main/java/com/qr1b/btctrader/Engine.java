@@ -177,6 +177,7 @@ final class Engine {
         String why = "";
         long end = w + 900;
         String[] urls = {
+            "/v1/search?query=" + URLEncoder.encode("BTC Up or Down", "UTF-8") + "&status=active&limit=50",
             "/v1/search?query=" + URLEncoder.encode("Bitcoin Up or Down", "UTF-8") + "&status=active&limit=50",
             "/v1/events?active=true&closed=false&limit=100&endDateMin=" + iso(end - 120) + "&endDateMax=" + iso(end + 120),
             "/v1/search?query=bitcoin&status=active&limit=50",
