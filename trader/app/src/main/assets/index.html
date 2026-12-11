@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
+<title>BTC 15m Auto-Trader</title>
+<style>
+:root{--bg:#07090f;--ink:#f3f5fb;--mute:#9aa3b8;--edge:rgba(255,255,255,.12);--glass:rgba(255,255,255,.055);--inner:rgba(255,255,255,.07);--up:#2fe0a0;--down:#ff5f7e;--warn:#ffb547;--acc:#8b7bff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{min-height:100vh;padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 28px);overflow-x:hidden}
+body::before{content:"";position:fixed;inset:-20%;z-index:-1;background:radial-gradient(40% 30% at 15% 10%,rgba(247,147,26,.28),transparent 70%),radial-gradient(45% 35% at 90% 30%,rgba(139,123,255,.30),transparent 70%),radial-gradient(50% 40% at 30% 95%,rgba(47,224,160,.14),transparent 70%)}
+.card{background:var(--glass);border:1px solid var(--edge);border-radius:22px;padding:16px;margin-bottom:12px;backdrop-filter:blur(26px) saturate(170%);-webkit-backdrop-filter:blur(26px) saturate(170%);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 10px 30px rgba(0,0,0,.35);min-width:0}
+h1{font-size:19px;margin:0;letter-spacing:-.2px}h2{font-size:15px;margin:0 0 10px;font-weight:650}
+.top{display:flex;align-items:center;gap:10px;margin:4px 2px 14px}
+.real{font-size:11px;font-weight:800;letter-spacing:.6px;color:#1a0d00;background:var(--warn);padding:3px 8px;border-radius:99px}
+.pill{margin-left:auto;font-size:12px;font-weight:600;padding:5px 11px;border-radius:99px;background:var(--inner);color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:48%}
+.pill.on{color:var(--up);background:rgba(47,224,160,.14)}.pill.warn{color:var(--warn);background:rgba(255,181,71,.14)}.pill.bad{color:var(--down);background:rgba(255,95,126,.14)}
+.pill.on::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--up);margin-right:6px;animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.mute{color:var(--mute)}.small{font-size:12.5px}.up{color:var(--up)}.down{color:var(--down)}
+.odds{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.odd{border-radius:16px;padding:12px;background:var(--inner);border:1px solid var(--edge)}
+.odd b{display:block;font-size:30px;font-weight:750;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.odd.u b{color:var(--up)}.odd.d b{color:var(--down)}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin-top:12px;font-size:14px}
+.kv span:nth-child(odd){color:var(--mute)}.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+.grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px 12px;align-items:center;font-size:14px}
+.grid .l{color:var(--mute);font-weight:500}
+.c{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.c>span{white-space:nowrap}.c>.w{white-space:normal;flex:1 1 0;min-width:5em;line-height:1.2}
+input,select,button{font:inherit;color:var(--ink)}
+input[type=number],input[type=text],input[type=password],select{background:var(--inner);border:1px solid var(--edge);border-radius:11px;padding:7px 9px;font-size:15px;min-width:0}
+input[type=number]{width:64px;text-align:center}
+input[type=text],input[type=password]{width:100%}
+.btn{border:1px solid var(--edge);background:var(--inner);border-radius:13px;padding:10px 14px;font-weight:650;cursor:pointer}
+.btn.pri{background:linear-gradient(180deg,rgba(139,123,255,.55),rgba(139,123,255,.35));border-color:rgba(139,123,255,.6)}
+.btn.stop{width:100%;padding:15px;font-size:17px;font-weight:800;letter-spacing:.3px;background:linear-gradient(180deg,rgba(255,95,126,.75),rgba(255,95,126,.5));border-color:rgba(255,95,126,.8);box-shadow:0 8px 24px rgba(255,95,126,.25)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:16px;background:var(--inner);border:1px solid var(--edge);margin-bottom:12px}
+.switch b{font-size:16px}
+.tog{position:relative;width:54px;height:32px;flex:none}
+.tog input{opacity:0;width:0;height:0}
+.tog i{position:absolute;inset:0;border-radius:99px;background:rgba(255,255,255,.14);transition:.2s}
+.tog i::after{content:"";position:absolute;left:3px;top:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+.tog input:checked+i{background:var(--up)}.tog input:checked+i::after{transform:translateX(22px)}
+.hint{font-size:12.5px;color:var(--mute);margin-top:10px;line-height:1.45}
+.warnbox{font-size:13px;color:var(--warn);background:rgba(255,181,71,.10);border:1px solid rgba(255,181,71,.3);border-radius:12px;padding:8px 10px;margin-top:10px}
+.warnbox:empty{display:none}
+.bar{height:8px;border-radius:99px;background:var(--inner);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--warn),var(--down));width:0;transition:width .3s}
+.trade{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;padding:10px 0;border-top:1px solid var(--edge);font-size:14px;align-items:center}
+.trade:first-of-type{border-top:0}
+.tag{font-size:12px;font-weight:700;padding:3px 8px;border-radius:8px}.tag.u{background:rgba(47,224,160,.16);color:var(--up)}.tag.d{background:rgba(255,95,126,.16);color:var(--down)}
+.res{font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+details>summary{cursor:pointer;list-style:none;font-weight:650}details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"▸ ";color:var(--mute)}details[open]>summary::before{content:"▾ "}
+.log{font:12px/1.5 ui-monospace,Menlo,monospace;color:var(--mute);white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;margin-top:8px}
+.out{font-size:13px;white-space:pre-wrap;margin-top:10px}.out:empty{display:none}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:20px;z-index:9}
+.modal.show{display:flex}.modal .card{max-width:420px;background:rgba(22,24,34,.92)}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<div class="top"><h1>Auto-Trader</h1><span class="real">REAL MONEY</span><span class="pill" id="pill">Off</span></div>
+
+<div id="stopWrap" hidden><button class="btn stop" id="stopBtn">STOP auto-trading</button><div style="height:12px"></div></div>
+
+<section class="card" id="liveCard">
+  <div class="row"><h2 style="margin:0">This window</h2><span class="mute small" id="left">--</span></div>
+  <div class="odds">
+    <div class="odd u"><span class="mute small">Up</span><b id="up">--</b><span class="mute small" id="upAsk">ask --</span></div>
+    <div class="odd d"><span class="mute small">Down</span><b id="dn">--</b><span class="mute small" id="dnAsk">ask --</span></div>
+  </div>
+  <div class="kv">
+    <span>Bitcoin (Chainlink)</span><span id="btc">--</span>
+    <span>Price to beat</span><span id="ptb">--</span>
+    <span>Buying power</span><span id="bal">--</span>
+    <span>Market</span><span id="mkt" class="small">--</span>
+  </div>
+</section>
+
+<section class="card">
+  <div class="switch"><div><b>Auto-trade</b><div class="mute small" id="ruleTxt">--</div></div><label class="tog"><input type="checkbox" id="on"><i></i></label></div>
+  <div class="grid">
+    <span class="l">Side</span><span class="c">buy <select id="side"><option value="lead">the leader</option><option value="Up">Up</option><option value="Down">Down</option></select></span>
+    <span class="l">Odds</span><span class="c"><input type="number" id="pct" min="51" max="99" inputmode="numeric"><span>% to</span><input type="number" id="max" min="51" max="99" inputmode="numeric"><span>%</span></span>
+    <span class="l">Time left</span><span class="c"><input type="number" id="min" min="1" max="15" inputmode="numeric"><span>to</span><input type="number" id="lo" min="0" max="14" inputmode="numeric"><span>min</span></span>
+    <span class="l">Cushion</span><span class="c"><span>$</span><input type="number" id="gap" min="0" max="5000" inputmode="numeric" placeholder="0"><span class="w">past the price to beat</span></span>
+    <span class="l">Stake</span><span class="c"><span>$</span><input type="number" id="stake" min="1" max="10000" inputmode="decimal"><span class="w">per trade</span></span>
+    <span class="l">Loss limit</span><span class="c"><span>$</span><input type="number" id="loss" min="0" max="100000" inputmode="decimal"><span class="w">per day</span></span>
+  </div>
+  <div class="warnbox" id="cfgWarn"></div>
+  <div class="hint">One real order per window, the first moment the odds, time left and cushion all match. It's a limit order that fills right away or cancels, and it never pays more than 2¢ above the current ask or 2¢ above your top %. If it doesn't fill it tries up to 3 times. The loss limit counts trades that haven't settled yet as lost, and stops new orders for the rest of the day once the next one could go past it.</div>
+</section>
+
+<section class="card">
+  <div class="row"><h2 style="margin:0">Today</h2><span class="mute small" id="todaySum">--</span></div>
+  <div class="row small" style="margin-top:8px"><span class="mute">Lost or at risk vs your limit</span><span id="lossTxt">--</span></div>
+  <div class="bar"><i id="lossBar"></i></div>
+  <div id="trades" style="margin-top:10px"></div>
+</section>
+
+<section class="card">
+  <h2>Polymarket US account</h2>
+  <div id="keyHave" hidden><div class="row"><span>API key <b id="keyId"></b> saved on this phone</span></div>
+    <div class="btns"><button class="btn pri" id="testBtn">Test connection</button><button class="btn" id="rmBtn">Remove key</button></div></div>
+  <div id="keyNew">
+    <div class="hint" style="margin-top:0">Create an API key at <a href="#" id="devLink">polymarket.us/developer</a> and paste it here. It's encrypted with this phone's secure keystore and never leaves it, except to sign your requests to Polymarket.</div>
+    <div style="display:grid;gap:8px;margin-top:10px"><input type="text" id="kid" placeholder="Key ID" autocomplete="off" autocapitalize="off" spellcheck="false"><input type="password" id="ksec" placeholder="Secret Key" autocomplete="off"></div>
+    <div class="btns"><button class="btn pri" id="saveBtn">Save key</button></div>
+  </div>
+  <div class="out" id="testOut"></div>
+  <div class="row small" style="margin-top:12px"><span class="mute" id="battTxt">Battery: --</span><button class="btn" id="battBtn" style="padding:6px 10px;font-size:13px">Allow</button></div>
+</section>
+
+<section class="card"><details id="logBox"><summary>Activity log</summary><div class="log" id="log"></div></details></section>
+<div class="mute small" style="text-align:center" id="ver"></div>
+
+<div class="modal" id="armModal"><div class="card">
+  <h2>Turn on real auto-trading?</h2>
+  <div style="font-size:14px;line-height:1.5">It will place <b>real orders with your money</b> on Polymarket US whenever your rule matches, including while your screen is off:<br><br><b id="armRule"></b><br><br>Stake <b id="armStake"></b> per trade, at most one trade per window, stopping for the day at <b id="armLoss"></b> lost.<br><br>Prediction markets can go to zero quickly. Only use money you can afford to lose.</div>
+  <div class="btns"><button class="btn" id="armNo">Cancel</button><button class="btn pri" id="armYes" style="margin-left:auto">Turn on</button></div>
+</div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const N = window.N || null;
+const money = v => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2);
+const cents = p => Math.round(p * 100) + '¢';
+const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const clamp = (v, lo, hi, d) => { v = Math.round(+v); return v >= lo && v <= hi ? v : d; };
+let st = {}, cfg = {side: 'lead', pct: 85, max: 95, min: 3, lo: 0, gap: 0, stake: 5, loss: 25, on: false};
+
+function ruleTxt(r){
+  return `${r.side === 'lead' ? 'the leader' : r.side} at ${r.max >= 99 ? r.pct + '%+' : r.pct + '–' + r.max + '%'} with ${r.lo > 0 ? r.min + '–' + r.lo + ' min' : r.min + ' min or less'} left${r.gap > 0 ? `, $${r.gap}+ past the price to beat` : ''}`;
+}
+function readForm(){
+  const r = {on: cfg.on, side: $('#side').value,
+    pct: clamp($('#pct').value, 51, 99, 85), max: clamp($('#max').value, 51, 99, 95),
+    min: clamp($('#min').value, 1, 15, 3), lo: clamp($('#lo').value, 0, 14, 0),
+    gap: clamp($('#gap').value || 0, 0, 5000, 0),
+    stake: Math.max(1, Math.min(10000, Math.round((+$('#stake').value || 5) * 100) / 100)),
+    loss: Math.max(0, Math.min(100000, Math.round((+$('#loss').value || 0) * 100) / 100))};
+  if (r.max < r.pct) r.max = r.pct;
+  if (r.lo >= r.min) r.lo = r.min - 1;
+  r.txt = ruleTxt(r);
+  return r;
+}
+function fillForm(r){
+  $('#side').value = r.side; $('#pct').value = r.pct; $('#max').value = r.max; $('#min').value = r.min; $('#lo').value = r.lo;
+  $('#gap').value = r.gap || ''; $('#stake').value = r.stake; $('#loss').value = r.loss; $('#on').checked = !!r.on;
+  $('#ruleTxt').textContent = ruleTxt(r);
+  const w = [];
+  if (!(r.loss > 0)) w.push('No daily loss limit set. Set one so a bad run can’t keep trading all day.');
+  else if (r.loss < r.stake) w.push('Your daily loss limit is lower than your stake, so it will never place a trade.');
+  if (r.max >= 97) w.push('Buying at 97%+ risks a lot to win a little: one loss wipes out many wins.');
+  $('#cfgWarn').textContent = w.join(' ');
+}
+function save(r){
+  const res = N ? N.setCfg(JSON.stringify(r)) : 'ok';
+  if (res !== 'ok') { flash(res); r.on = false; }
+  cfg = r; fillForm(cfg);
+}
+for (const id of ['side', 'pct', 'max', 'min', 'lo', 'gap', 'stake', 'loss']) $('#' + id).addEventListener('change', () => save(readForm()));
+
+$('#on').addEventListener('change', e => {
+  if (!e.target.checked) { save(Object.assign(readForm(), {on: false})); return; }
+  e.target.checked = false;
+  if (!st.keys) { flash('Add your Polymarket US API key first (below).'); return; }
+  const r = readForm();
+  $('#armRule').textContent = r.txt; $('#armStake').textContent = money(r.stake); $('#armLoss').textContent = r.loss > 0 ? money(r.loss) : 'no limit (not recommended)';
+  $('#armModal').classList.add('show');
+});
+$('#armNo').onclick = () => $('#armModal').classList.remove('show');
+$('#armYes').onclick = () => { $('#armModal').classList.remove('show'); save(Object.assign(readForm(), {on: true})); };
+$('#stopBtn').onclick = () => { $('#stopBtn').textContent = 'Stopping…'; cfg.on = false; fillForm(cfg); N && N.stopAll(); };
+$('#saveBtn').onclick = () => {
+  const res = N ? N.saveKeys($('#kid').value, $('#ksec').value) : 'ok';
+  if (res === 'ok') { $('#kid').value = ''; $('#ksec').value = ''; flash('Key saved. Tap “Test connection”.'); tick(); }
+  else flash(res);
+};
+$('#rmBtn').onclick = () => { if (N) N.clearKeys(); $('#testOut').textContent = ''; tick(); };
+$('#testBtn').onclick = () => { $('#testOut').textContent = 'Testing… (nothing will be bought)'; N && N.test(); };
+$('#battBtn').onclick = () => N && N.askBattery();
+$('#devLink').onclick = e => { e.preventDefault(); N && N.open('https://polymarket.us/developer'); };
+window.onNative = (fn, res) => {
+  if (fn === 'test') $('#testOut').textContent = res;
+  if (fn === 'stop') { $('#stopBtn').textContent = 'STOP auto-trading'; flash(res); }
+  tick();
+};
+let flashT;
+function flash(m){ const o = $('#testOut'); o.textContent = m; clearTimeout(flashT); }
+
+function render(){
+  const L = st.live || {}, c = st.cfg || {};
+  if (!document.activeElement || !document.activeElement.matches('input,select')) { cfg = Object.assign(cfg, c); fillForm(cfg); }
+  // status
+  const p = $('#pill'); p.className = 'pill';
+  if (!st.keys) { p.textContent = 'No API key'; p.classList.add('warn'); }
+  else if (L.authErr) { p.textContent = 'Key rejected'; p.classList.add('bad'); }
+  else if (c.on && L.running) { p.textContent = L.done ? 'Done this window' : 'Armed · watching'; p.classList.add('on'); }
+  else if (c.on) { p.textContent = 'Starting…'; p.classList.add('warn'); }
+  else p.textContent = 'Off';
+  $('#stopWrap').hidden = !c.on;
+  // live
+  $('#left').textContent = L.left != null ? mmss(L.left) + ' left' : '--';
+  const has = L.up != null && !isNaN(L.up);
+  $('#up').textContent = has ? (L.up * 100).toFixed(0) + '%' : '--';
+  $('#dn').textContent = has ? (L.dn * 100).toFixed(0) + '%' : '--';
+  $('#upAsk').textContent = 'ask ' + (L.upAsk > 0 ? cents(L.upAsk) : '--');
+  $('#dnAsk').textContent = 'ask ' + (L.dnAsk > 0 ? cents(L.dnAsk) : '--');
+  $('#btc').textContent = L.btc ? '$' + L.btc.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : (c.on ? 'connecting…' : '--');
+  if (L.ptb) { const d = L.btc ? L.btc - L.ptb : null; $('#ptb').innerHTML = '$' + L.ptb.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) + (d != null ? ` <span class="${d >= 0 ? 'up' : 'down'}">(${d >= 0 ? 'Up' : 'Down'} by $${Math.abs(d).toFixed(0)})</span>` : ''); }
+  else $('#ptb').textContent = c.gap > 0 && c.on ? 'loading…' : 'used only with a cushion';
+  $('#bal').textContent = L.bal != null ? money(+L.bal) : '--';
+  $('#mkt').textContent = L.mkt && L.mkt.title ? L.mkt.title : (c.on ? 'found when your time range nears' : '--');
+  if (!has && c.on && !L.done) { $('#up').textContent = $('#dn').textContent = '··'; }
+  // today
+  const day = new Date().toDateString(), tr = (st.trades || []).filter(t => new Date(t.t).toDateString() === day).reverse();
+  let spent = 0, back = 0, open = 0;
+  for (const t of tr) { spent += t.cost + (t.fee || 0); if (t.payout != null) back += t.payout; else open++; }
+  const settledPnl = tr.filter(t => t.payout != null).reduce((a, t) => a + t.payout - t.cost - (t.fee || 0), 0);
+  $('#todaySum').textContent = tr.length ? `${tr.length} trade${tr.length > 1 ? 's' : ''} · ${money(settledPnl)}${open ? ` · ${open} open` : ''}` : 'No trades yet';
+  const lost = L.lossToday || 0, lim = c.loss || 0;
+  $('#lossTxt').textContent = lim > 0 ? `${money(lost)} / ${money(lim)}` : `${money(lost)} · no limit`;
+  $('#lossBar').style.width = lim > 0 ? Math.min(100, lost / lim * 100) + '%' : '0%';
+  $('#trades').innerHTML = tr.slice(0, 30).map(t => {
+    const time = new Date(t.w * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+    const pnl = t.payout != null ? t.payout - t.cost - (t.fee || 0) : null;
+    return `<div class="trade"><span class="tag ${t.side === 'Up' ? 'u' : 'd'}">${t.side}</span>
+      <span>${Math.round(t.qty)} at ${cents(t.px)} · ${money(t.cost)}<br><span class="mute small">${time} window · ${mmss(t.left || 0)} left</span></span>
+      <span class="res ${pnl == null ? 'mute' : pnl >= 0 ? 'up' : 'down'}">${pnl == null ? 'open' : (pnl >= 0 ? '+' : '') + money(pnl)}</span></div>`;
+  }).join('') || '<div class="mute small">Trades the auto-trader makes show up here.</div>';
+  // account
+  $('#keyHave').hidden = !st.keys; $('#keyNew').hidden = !!st.keys; $('#keyId').textContent = st.keyId || '';
+  if (L.authErr && !$('#testOut').textContent) $('#testOut').textContent = 'Polymarket rejected the key: ' + L.authErr;
+  $('#battTxt').textContent = st.battery ? 'Battery: unrestricted, keeps running with the screen off' : 'Battery: optimized. Android may pause it with the screen off';
+  $('#battBtn').hidden = !!st.battery;
+  $('#log').textContent = (st.log || []).slice().reverse().join('\n') || 'Nothing yet.';
+  $('#ver').textContent = st.version ? 'Version ' + st.version : '';
+}
+function tick(){
+  try { st = N ? JSON.parse(N.state()) : (window.MOCK_STATE || {}); } catch { st = {}; }
+  render();
+}
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>

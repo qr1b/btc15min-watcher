@@ -1,0 +1,2 @@
+rootProject.name = 'btc15m-trader'
+include ':app'

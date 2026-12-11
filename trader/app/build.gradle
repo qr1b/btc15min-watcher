@@ -1,0 +1,40 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.qr1b.btctrader"
+    compileSdk = 37
+    defaultConfig {
+        applicationId "com.qr1b.btctrader"
+        minSdkVersion 26
+        targetSdkVersion 37
+        // Every GitHub build gets a higher number, so updates install over the old app
+        versionCode = Integer.parseInt(System.getenv("BUILD_NUMBER") ?: "1")
+        versionName = "1.0." + (System.getenv("BUILD_NUMBER") ?: "0")
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    signingConfigs {
+        release {
+            // Filled in by the GitHub build from hidden repository secrets; never stored in the repo
+            def ks = System.getenv("KEYSTORE_FILE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv("KEYSTORE_FILE")) signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+}
+
+dependencies {
+    // Ed25519 signing for the Polymarket US API key
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.87'
+}
