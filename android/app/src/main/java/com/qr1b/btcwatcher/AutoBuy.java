@@ -47,6 +47,9 @@ public final class AutoBuy {
     private static MiniWs ws;
     private static Thread reader;
     private static volatile boolean buying = false;
+    // cushion check: the window's price to beat and Bitcoin on the settlement scale
+    private static volatile double ptbV = 0, cbPx = 0;
+    private static volatile long ptbTry = 0, cbAt = 0, waitLogW = 0;
 
     private AutoBuy() { }
 
@@ -134,6 +137,11 @@ public final class AutoBuy {
         // from 20 s before the time window: market tokens and the live feed
         if (tokW != w || upTok == null) { loadTokens(w); log(app, "window " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(start)) + ": market found"); }
         if (ws == null || (!ws.open && now - openedAt > 8000)) { openedAt = now; openFeed(app); }
+        if (c.optDouble("gap", 0) > 0) {
+            if (ptbV <= 0 && now - ptbTry > 10000) { ptbTry = now; try { loadPtb(w); } catch (Exception e) { } }
+            try { cbPx = new JSONObject(get("https://api.exchange.coinbase.com/products/BTC-USD/ticker")).getDouble("price"); cbAt = System.currentTimeMillis(); }
+            catch (Exception e) { }
+        }
         if (now - feedAt > 4000) { // feed quiet: poll the book instead
             pollBooks();
             if (!"polled".equals(src)) { src = "polled"; log(app, "live feed quiet, polling the order book"); }
@@ -263,9 +271,24 @@ public final class AutoBuy {
         String side = "lead".equals(rule) ? (up >= dn ? "Up" : "Down") : rule;
         double pm = ("Up".equals(side) ? up : dn) * 100;
         if (pm < c.optDouble("pct", 85) || pm > c.optDouble("max", 99)) return;
+        double gap = c.optDouble("gap", 0), ahead = Double.NaN;
+        if (gap > 0) {
+            double beat = ptbV > 0 ? ptbV : c.optLong("ptbW", 0) == w ? c.optDouble("ptb", 0) : 0;
+            if (!(beat > 0) || now - cbAt > 5000 || !(cbPx > 0)) {
+                if (waitLogW != -w) { waitLogW = -w; log(app, "odds in range, waiting for the price to beat / Bitcoin price"); }
+                return;
+            }
+            double px = cbPx + c.optDouble("basis", 0);
+            ahead = "Up".equals(side) ? px - beat : beat - px;
+            if (ahead < gap) {
+                if (waitLogW != w) { waitLogW = w; log(app, String.format(Locale.US, "odds in range but %s is only $%.0f past the price to beat (needs $%.0f), still checking", side, ahead, gap)); }
+                return;
+            }
+        }
         buying = true;
         prefs(app).edit().putLong("done", w).apply();
-        log(app, String.format(Locale.US, "rule met: %s at %.1f%% with %s left (%s odds)", side, pm, mmss(left), src));
+        log(app, String.format(Locale.US, "rule met: %s at %.1f%% with %s left (%s odds)", side, pm, mmss(left), src)
+            + (Double.isNaN(ahead) ? "" : String.format(Locale.US, ", $%.0f past the price to beat", ahead)));
         final String fs = side; final double fpm = pm;
         new Thread(() -> { try { fill(app, c, fs, fpm, w, start); } catch (Exception e) { log(app, "fill failed: " + e.getMessage()); } finally { buying = false; } }, "autobuy-fill").start();
     }
@@ -333,7 +356,22 @@ public final class AutoBuy {
         if (u == null || d == null) throw new Exception("market tokens missing");
         synchronized (AutoBuy.class) { bids.clear(); asks.clear(); lastTrade.clear(); }
         closeFeed();
-        upTok = u; dnTok = d; tokW = w; feedAt = 0;
+        upTok = u; dnTok = d; tokW = w; feedAt = 0; ptbV = 0; ptbTry = System.currentTimeMillis();
+        ptbV = ptbOf(ev.getJSONObject(0));
+    }
+
+    /** Polymarket's official price to beat for the window (set shortly after it opens). */
+    private static void loadPtb(long w) throws Exception {
+        JSONArray ev = new JSONArray(get("https://gamma-api.polymarket.com/events?slug=btc-updown-15m-" + w));
+        if (ev.length() > 0 && tokW == w) ptbV = ptbOf(ev.getJSONObject(0));
+    }
+
+    private static double ptbOf(JSONObject ev) {
+        Object md = ev.opt("eventMetadata");
+        try { if (md instanceof String) md = new JSONObject((String) md); } catch (Exception e) { return 0; }
+        if (!(md instanceof JSONObject)) return 0;
+        double v = ((JSONObject) md).optDouble("priceToBeat", 0);
+        return v > 0 ? v : 0;
     }
 
     private static void notify(Context app, String title, String body) {
