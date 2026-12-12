@@ -343,6 +343,7 @@ public final class AutoBuy {
         t.put("auto", false); t.put("rule", c.optString("txt", "auto-buy rule")); t.put("lim", JSONObject.NULL); t.put("lv", levels);
         t.put("tp", c.optDouble("tp", 0) > 0 ? c.optDouble("tp") : JSONObject.NULL);
         t.put("sl", c.optDouble("sl", 0) > 0 ? c.optDouble("sl") : JSONObject.NULL);
+        t.put("slUsd", c.optDouble("slUsd", 0) > 0 ? c.optDouble("slUsd") : JSONObject.NULL);
         t.put("native", true);
         synchronized (AutoBuy.class) {
             JSONArray pend = new JSONArray(p.getString("pending", "[]"));
