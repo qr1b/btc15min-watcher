@@ -50,6 +50,10 @@ public final class AutoBuy {
     // cushion check: the window's price to beat and Bitcoin on the settlement scale
     private static volatile double ptbV = 0, cbPx = 0;
     private static volatile long ptbTry = 0, cbAt = 0, waitLogW = 0;
+    // what the checker saw in your time range this window, for the end-of-window summary
+    private static volatile long sumW = 0, sumLoggedW = 0, oddLogAt = 0;
+    private static volatile double sumLo = 999, sumHi = -1;
+    private static volatile boolean sumInRange = false;
 
     private AutoBuy() { }
 
@@ -113,6 +117,8 @@ public final class AutoBuy {
         }
     }
 
+    private static String fmt(double v) { return v == Math.rint(v) ? String.valueOf((long) v) : String.format(Locale.US, "%.1f", v); }
+
     private static String mmss(double s) { long t = Math.max(0, Math.round(s)); return String.format(Locale.US, "%d:%02d", t / 60, t % 60); }
 
     private static long step(Context app) throws Exception {
@@ -125,6 +131,14 @@ public final class AutoBuy {
         boolean done = prefs(app).getLong("done", 0) == w;
         String rule = c.optString("txt", "your rule");
         if (done || left < to) {
+            if (!done && sumW == w && sumLoggedW != w) {
+                sumLoggedW = w;
+                String when = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(start));
+                if (sumHi < 0) log(app, "window " + when + ": no buy, no odds were read in your time range");
+                else if (!sumInRange) log(app, String.format(Locale.US, "window %s: no buy, the %s's odds were %.0f%%–%.0f%% in your time range, never inside %s–%s%%",
+                    when, "lead".equals(c.optString("side", "lead")) ? "leader" : c.optString("side"), sumLo, sumHi, fmt(c.optDouble("pct", 85)), fmt(c.optDouble("max", 99))));
+                else log(app, "window " + when + ": no buy, the odds were in range but the cushion check never passed (see above)");
+            }
             closeFeed();
             if (now - noteAt > 20000) { noteAt = now; WatchService.show("Paper auto-buy armed", (done ? "Done this window" : "Window passed") + " · next window in " + mmss(left)); }
             return Math.min(20000, (long) (left * 1000) + 1500);
@@ -135,7 +149,7 @@ public final class AutoBuy {
             return Math.min(20000, (long) ((left - from - 20) * 1000) + 200);
         }
         // from 20 s before the time window: market tokens and the live feed
-        if (tokW != w || upTok == null) { loadTokens(w); log(app, "window " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(start)) + ": market found"); }
+        if (tokW != w || upTok == null) { loadTokens(w); sumW = w; sumLo = 999; sumHi = -1; sumInRange = false; log(app, "window " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(start)) + ": market found"); }
         if (ws == null || (!ws.open && now - openedAt > 8000)) { openedAt = now; openFeed(app); }
         if (c.optDouble("gap", 0) > 0) {
             if (ptbV <= 0 && now - ptbTry > 10000) { ptbTry = now; try { loadPtb(w); } catch (Exception e) { } }
@@ -267,10 +281,19 @@ public final class AutoBuy {
         if (!(up > 0) || !(dn > 0)) return;
         if (left > hi * 60 || left < Math.max(3, lo * 60)) return;
         if (prefs(app).getLong("done", 0) == w) return;
+        if ((up + dn < 0.85 || up + dn > 1.15) && now - oddLogAt > 30000) {
+            oddLogAt = now;
+            log(app, String.format(Locale.US, "odds look off (Up %.1f%% + Down %.1f%% don't add up to about 100%%), re-reading the order book", up * 100, dn * 100));
+            try { pollBooks(); } catch (Exception ignored) { }
+            return;
+        }
         String rule = c.optString("side", "lead");
         String side = "lead".equals(rule) ? (up >= dn ? "Up" : "Down") : rule;
         double pm = ("Up".equals(side) ? up : dn) * 100;
+        if (sumW != w) { sumW = w; sumLo = 999; sumHi = -1; sumInRange = false; }
+        sumLo = Math.min(sumLo, pm); sumHi = Math.max(sumHi, pm);
         if (pm < c.optDouble("pct", 85) || pm > c.optDouble("max", 99)) return;
+        sumInRange = true;
         double gap = c.optDouble("gap", 0), ahead = Double.NaN;
         if (gap > 0) {
             double beat = ptbV > 0 ? ptbV : c.optLong("ptbW", 0) == w ? c.optDouble("ptb", 0) : 0;
