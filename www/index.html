@@ -3147,6 +3147,8 @@ for (const id of ['tpPx', 'slPx']) { const el = $('#' + id); const v = store.get
     else flashMsg(`“${el.value.trim()}” isn’t a dollar amount, max loss kept at ${store.get('slUsd', 0) ? money(store.get('slUsd', 0)) : 'off'}.`);
     el.value = store.get('slUsd', 0) || ''; pushAB(); ptRender();
   }; }
+// remember which paper-trading sections are open (Auto-buy, its checker log, limit orders/auto-sell)
+for (const id of ['abBox', 'abLogBox', 'ptMore']) { const d = $('#' + id); if (!d) continue; d.open = store.get('open_' + id, false); d.addEventListener('toggle', () => { store.set('open_' + id, d.open); if (id === 'abLogBox' && d.open) ptRender(); }); }
 { const el = $('#asOn'); el.checked = asOn(); el.onchange = () => { store.set('asOn', el.checked); pushAB(); ptRender(); flashMsg(el.checked ? 'Auto-sell on.' : 'Auto-sell off: trades are held unless you sell them.'); }; }
 $('#ptCsv').onclick = async () => {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
