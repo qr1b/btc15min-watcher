@@ -48,15 +48,8 @@ public final class AutoBuy {
     private static Thread reader;
     private static volatile boolean buying = false;
     // cushion check: the window's price to beat and Bitcoin on the settlement scale
-    // Bitcoin comes from Polymarket's Chainlink BTC/USD feed, the same price the markets settle on
-    private static volatile double ptbV = 0, clPx = 0;
-    private static volatile long ptbTry = 0, clAt = 0, clOpenedAt = 0, waitLogW = 0;
-    private static volatile long clockOff = 0; // server time minus device time, from HTTP Date headers
-    private static volatile okhttp3.WebSocket clWs;
-    private static volatile boolean clOpen = false;
-    private static volatile int clGen = 0; // which connection is current
-    private static okhttp3.OkHttpClient okc;
-    private static final String CL_SUB = "{\"action\":\"subscribe\",\"subscriptions\":[{\"topic\":\"crypto_prices_chainlink\",\"type\":\"*\",\"filters\":\"{\\\"symbol\\\":\\\"btc/usd\\\"}\"}]}";
+    private static volatile double ptbV = 0, cbPx = 0;
+    private static volatile long ptbTry = 0, cbAt = 0, waitLogW = 0;
     // what the checker saw in your time range this window, for the end-of-window summary
     private static volatile long sumW = 0, sumLoggedW = 0, oddLogAt = 0;
     private static volatile double sumLo = 999, sumHi = -1;
@@ -93,7 +86,7 @@ public final class AutoBuy {
         running = false;
         if (loop != null) loop.interrupt();
         loop = null;
-        closeFeed(); closeChainlink();
+        closeFeed();
     }
 
     // ---------- log the page can show ----------
@@ -130,7 +123,7 @@ public final class AutoBuy {
 
     private static long step(Context app) throws Exception {
         JSONObject c = cfg(app);
-        if (!c.optBoolean("on", false)) { closeFeed(); closeChainlink(); return 5000; }
+        if (!c.optBoolean("on", false)) { closeFeed(); return 5000; }
         long now = System.currentTimeMillis(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
         double left = (start + WINDOW_MS - now) / 1000.0;
         int hi = c.optInt("min", 3), lo = Math.max(0, Math.min(c.optInt("lo", 0), hi - 1));
@@ -146,12 +139,12 @@ public final class AutoBuy {
                     when, "lead".equals(c.optString("side", "lead")) ? "leader" : c.optString("side"), sumLo, sumHi, fmt(c.optDouble("pct", 85)), fmt(c.optDouble("max", 99))));
                 else log(app, "window " + when + ": no buy, the odds were in range but the cushion check never passed (see above)");
             }
-            closeFeed(); closeChainlink();
+            closeFeed();
             if (now - noteAt > 20000) { noteAt = now; WatchService.show("Paper auto-buy armed", (done ? "Done this window" : "Window passed") + " · next window in " + mmss(left)); }
             return Math.min(20000, (long) (left * 1000) + 1500);
         }
         if (left > from + 20) {
-            closeFeed(); closeChainlink();
+            closeFeed();
             if (now - noteAt > 20000) { noteAt = now; WatchService.show("Paper auto-buy armed", rule + " · starts in " + mmss(left - from)); }
             return Math.min(20000, (long) ((left - from - 20) * 1000) + 200);
         }
@@ -160,7 +153,8 @@ public final class AutoBuy {
         if (ws == null || (!ws.open && now - openedAt > 8000)) { openedAt = now; openFeed(app); }
         if (c.optDouble("gap", 0) > 0) {
             if (ptbV <= 0 && now - ptbTry > 10000) { ptbTry = now; try { loadPtb(w); } catch (Exception e) { } }
-            ensureChainlink(app);
+            try { cbPx = new JSONObject(get("https://api.exchange.coinbase.com/products/BTC-USD/ticker")).getDouble("price"); cbAt = System.currentTimeMillis(); }
+            catch (Exception e) { }
         }
         if (now - feedAt > 4000) { // feed quiet: poll the book instead
             pollBooks();
@@ -195,77 +189,6 @@ public final class AutoBuy {
             } finally { s.close(); }
         }, "autobuy-feed");
         reader.start();
-    }
-
-    // ---------- Chainlink BTC/USD (Polymarket's live data feed) ----------
-    private static void ensureChainlink(Context app) {
-        long now = System.currentTimeMillis();
-        if (clWs != null && (clOpen || now - clOpenedAt < 8000)) return;
-        if (clWs != null) clWs.cancel();
-        clOpenedAt = now; clOpen = false;
-        if (okc == null) okc = new okhttp3.OkHttpClient.Builder().pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS).build();
-        okhttp3.Request req = new okhttp3.Request.Builder().url("wss://ws-live-data.polymarket.com/").header("Origin", "https://polymarket.com").build();
-        final boolean[] noted = {false};
-        final int gen = ++clGen;
-        clWs = okc.newWebSocket(req, new okhttp3.WebSocketListener() {
-            @Override public void onOpen(okhttp3.WebSocket ws, okhttp3.Response resp) {
-                if (clGen != gen) { ws.cancel(); return; }
-                clOpen = true;
-                ws.send(CL_SUB);
-                log(app, "Chainlink Bitcoin price connected");
-                final long openedAt = System.currentTimeMillis();
-                new Thread(() -> {
-                    boolean resent = false;
-                    while (clGen == gen && clOpen) {
-                        try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
-                        ws.send("PING"); // Polymarket's live data feed expects a PING every few seconds
-                        if (!resent && clAt < openedAt && System.currentTimeMillis() - openedAt > 12000) {
-                            resent = true; ws.send(CL_SUB);
-                            log(app, "no Chainlink price yet, asked again");
-                        }
-                    }
-                }, "autobuy-chainlink-ping").start();
-            }
-            @Override public void onMessage(okhttp3.WebSocket ws, String m) {
-                if (clGen != gen || m.isEmpty()) return;
-                try {
-                    if (m.charAt(0) != '{') return; // PONG
-                    JSONObject j = new JSONObject(m), pl = j.optJSONObject("payload");
-                    if (!"crypto_prices_chainlink".equals(j.optString("topic")) || pl == null) {
-                        if (!noted[0]) { noted[0] = true; log(app, "Chainlink feed said: " + (m.length() > 140 ? m.substring(0, 140) + "…" : m)); }
-                        return;
-                    }
-                    if (!pl.optString("symbol", "btc").toLowerCase(Locale.US).contains("btc")) return;
-                    double p = pl.optDouble("value", pl.optDouble("price", 0));
-                    long ts = pl.optLong("timestamp", 0);
-                    if (!(p > 0)) {
-                        // the first reply can be a batch of recent prices: use the newest one
-                        JSONArray d = pl.optJSONArray("data");
-                        if (d == null || d.length() == 0) return;
-                        JSONObject last = d.optJSONObject(d.length() - 1);
-                        if (last == null) return;
-                        p = last.optDouble("value", last.optDouble("price", 0)); ts = last.optLong("timestamp", 0);
-                        if (!(p > 0)) return;
-                    }
-                    if (ts > 0 && ts < 100000000000L) ts *= 1000; // seconds → ms
-                    if (ts > 0 && Math.abs(System.currentTimeMillis() + clockOff - ts) > 15000) return; // a replayed old price
-                    if (clAt < clOpenedAt) log(app, String.format(Locale.US, "Chainlink Bitcoin price: $%,.2f", p));
-                    clPx = p; clAt = System.currentTimeMillis();
-                } catch (Exception ignored) { }
-            }
-            @Override public void onClosed(okhttp3.WebSocket ws, int code, String reason) {
-                if (clGen == gen) { clOpen = false; log(app, "Chainlink Bitcoin price closed (" + code + (reason.isEmpty() ? "" : ", " + reason) + ")"); }
-            }
-            @Override public void onFailure(okhttp3.WebSocket ws, Throwable t, okhttp3.Response resp) {
-                if (clGen == gen) { clOpen = false; log(app, "Chainlink Bitcoin price error: " + t.getMessage() + (resp != null ? " (HTTP " + resp.code() + ")" : "")); }
-            }
-        });
-    }
-
-    private static void closeChainlink() {
-        okhttp3.WebSocket s = clWs; clWs = null; clGen++; clOpen = false; clPx = 0;
-        if (s != null) s.cancel();
     }
 
     private static void closeFeed() {
@@ -373,13 +296,14 @@ public final class AutoBuy {
         sumInRange = true;
         double gap = c.optDouble("gap", 0), ahead = Double.NaN;
         if (gap > 0) {
-            // only Polymarket's official price to beat and a live Chainlink price: never an estimate
+            // Polymarket's official price to beat only, never an estimate. Bitcoin is Coinbase plus the measured
+            // gap to Chainlink (Polymarket's public Chainlink feed now needs a login), usually within a few dollars.
             double beat = ptbV > 0 ? ptbV : c.optLong("ptbW", 0) == w && c.optInt("ptbOff", 0) == 1 ? c.optDouble("ptb", 0) : 0;
-            if (!(beat > 0) || now - clAt > 5000 || !(clPx > 0)) {
-                if (waitLogW != -w) { waitLogW = -w; log(app, !(beat > 0) ? "odds in range, waiting for Polymarket's official price to beat" : "odds in range, waiting for the Chainlink Bitcoin price"); }
+            if (!(beat > 0) || now - cbAt > 5000 || !(cbPx > 0)) {
+                if (waitLogW != -w) { waitLogW = -w; log(app, !(beat > 0) ? "odds in range, waiting for Polymarket's official price to beat" : "odds in range, waiting for the Bitcoin price from Coinbase"); }
                 return;
             }
-            double px = clPx;
+            double px = cbPx + c.optDouble("basis", 0);
             ahead = "Up".equals(side) ? px - beat : beat - px;
             if (ahead < gap) {
                 if (waitLogW != w) { waitLogW = w; log(app, String.format(Locale.US, "odds in range but %s is only $%.0f past the price to beat (needs $%.0f), still checking", side, ahead, gap)); }
@@ -497,10 +421,7 @@ public final class AutoBuy {
         c.setConnectTimeout(6000);
         c.setReadTimeout(6000);
         c.setRequestProperty("Accept", "application/json");
-        long t0 = System.currentTimeMillis();
         try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
-            long d = c.getDate(); // server clock, to tell a current Chainlink price from a replayed one
-            if (d > 0) clockOff = d + 500 - (t0 + System.currentTimeMillis()) / 2;
             StringBuilder sb = new StringBuilder();
             String s;
             while ((s = r.readLine()) != null) sb.append(s);
