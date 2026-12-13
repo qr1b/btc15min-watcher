@@ -262,6 +262,12 @@ public final class AutoBuy {
         return -1;
     }
 
+    /** True when the token's best bid and ask are within 10¢, so its midpoint is current (not a possibly old last trade). */
+    private static synchronized boolean tight(String id) {
+        TreeMap<Double, Double> a = asks.get(id), b = bids.get(id);
+        return a != null && !a.isEmpty() && b != null && !b.isEmpty() && a.firstKey() - b.lastKey() <= 0.1 + 1e-9;
+    }
+
     // ---------- the rule, checked on every live update ----------
     private static void evaluate(Context app) {
         if (buying || upTok == null) return;
@@ -272,6 +278,10 @@ public final class AutoBuy {
         double left = (start + WINDOW_MS - now) / 1000.0;
         int hi = c.optInt("min", 3), lo = Math.max(0, Math.min(c.optInt("lo", 0), hi - 1));
         double up = mid(upTok), dn = mid(dnTok);
+        // Up and Down are one bet: if only one side's book is tight, the other side is 1 minus it
+        // (the wide side's last trade can be minutes old).
+        boolean tu = tight(upTok), td = tight(dnTok);
+        if (tu && !td && up > 0) dn = 1 - up; else if (td && !tu && dn > 0) up = 1 - dn;
         if (now - statAt > 1000) {
             statAt = now;
             prefs(app).edit().putLong("lastAt", now).putFloat("lastUp", (float) up).putFloat("lastDn", (float) dn).putString("src", src).remove("err").apply();

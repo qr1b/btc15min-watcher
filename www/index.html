@@ -2101,9 +2101,17 @@ function quoteFrom(asks, bids, lt){
   if ((p == null || a - bb > .1 + 1e-9) && lt > 0) { p = lt; how = 'last'; }
   const d = a != null ? asks.filter(l => l[0] <= a + .0101).reduce((t, l) => t + l[0] * l[1], 0) : null;
   const db = bb != null ? bids.filter(l => l[0] >= bb - .0101).reduce((t, l) => t + l[0] * l[1], 0) : null;
-  return {p, a, b: bb, d, db, how, asks: [...asks].sort((x, y) => x[0] - y[0]).slice(0, 40), bids: [...bids].sort((x, y) => y[0] - x[0]).slice(0, 40)};
+  const tight = a != null && bb != null && a - bb <= .1 + 1e-9;
+  return {p, a, b: bb, d, db, how, tight, asks: [...asks].sort((x, y) => x[0] - y[0]).slice(0, 40), bids: [...bids].sort((x, y) => y[0] - x[0]).slice(0, 40)};
 }
-const pairQuote = (u, d) => (u.p > 0 && d.p > 0) ? {up: u.p, dn: d.p, aUp: u.a, aDn: d.a, bUp: u.b, bDn: d.b, dUp: u.d, dDn: d.d, dbUp: u.db, dbDn: d.db, lv: {Up: {asks: u.asks, bids: u.bids}, Down: {asks: d.asks, bids: d.bids}}, how: u.how === 'last' || d.how === 'last' ? 'last' : 'mid'} : null;
+// Up and Down are one bet seen from both sides: when only one side has a tight book, the other is 1 minus it
+// (the wide side's last trade can be minutes old, which made Up + Down add up to 119% and so on).
+const pairQuote = (u, d) => {
+  if (!(u.p > 0 && d.p > 0)) return null;
+  const up = d.tight && !u.tight ? 1 - d.p : u.p, dn = u.tight && !d.tight ? 1 - u.p : d.p;
+  return up > 0 && dn > 0 ? pairQuote2(u, d, up, dn) : null;
+};
+const pairQuote2 = (u, d, up, dn) => ({up, dn, aUp: u.a, aDn: d.a, bUp: u.b, bDn: d.b, dUp: u.d, dDn: d.d, dbUp: u.db, dbDn: d.db, lv: {Up: {asks: u.asks, bids: u.bids}, Down: {asks: d.asks, bids: d.bids}}, how: u.tight !== d.tight ? 'mid' : u.how === 'last' || d.how === 'last' ? 'last' : 'mid'});
 
 async function book(){
   try {
