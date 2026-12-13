@@ -5,297 +5,530 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ORB Strategy Lab</title>
 <style>
+/* ------------------------------------------------------------------
+   Tokens: one spacing scale (4/8/12/16/24/32), one type scale
+   (11/12/13/14/16/22/34), one radius, few borders.
+------------------------------------------------------------------- */
 :root {
   color-scheme: dark;
-  --bg: #121212;
-  --surface-1: #191919;
-  --surface-2: #222222;
-  --border: #303030;
-  --text-primary: #efefef;
-  --text-secondary: #9c9c9c;
-  --grid: #2a2a2a;
+  --bg: #0f1115;
+  --surface-1: #161a20;
+  --surface-2: #1d222a;
+  --surface-3: #252b35;
+  --border: #262c35;
+  --border-strong: #353d49;
+  --text-primary: #e8eaed;
+  --text-secondary: #9aa3ae;
+  --text-tertiary: #6b7480;
+  --grid: #222831;
   --series-1: #338ced;
+  --accent: #338ced;
+  --accent-soft: rgba(51,140,237,.14);
   --up: #0aac23;
+  --up-text: #3ccf5a;
   --down: #eb6263;
   --warn: #d28e05;
-  --accent: #338ced;
-  --range: rgba(51,140,237,0.10);
+  --range: rgba(51,140,237,.10);
+  --level: #6b8fb8;
+  --r: 10px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text-primary); font: 14px/1.45 var(--font); }
-header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--surface-1); position: sticky; top: 0; z-index: 5; }
-header h1 { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: .2px; }
-header .sub { color: var(--text-secondary); font-size: 12px; }
-nav { display: flex; gap: 4px; margin-left: 12px; }
-nav button { background: none; border: 0; color: var(--text-secondary); padding: 7px 12px; border-radius: 6px; font: inherit; cursor: pointer; }
-nav button:hover { color: var(--text-primary); background: var(--surface-2); }
-nav button.on { color: var(--text-primary); background: var(--surface-2); box-shadow: inset 0 -2px 0 var(--accent); }
-.chip { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap; }
-.chip.ok::before, .chip.bad::before, .chip.live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
-.chip.ok::before { background: var(--up); }
-.chip.bad::before { background: var(--warn); }
-.chip.live::before { background: var(--up); animation: pulse 1.4s infinite; }
-@keyframes pulse { 50% { opacity: .3; } }
-.layout { display: grid; grid-template-columns: 290px 1fr; min-height: calc(100vh - 53px); }
-aside { border-right: 1px solid var(--border); padding: 16px; background: var(--surface-1); overflow-y: auto; }
-aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--text-secondary); margin: 0 0 10px; font-weight: 600; }
-main { padding: 20px 24px 60px; min-width: 0; }
-.field { display: grid; grid-template-columns: 1fr 104px; align-items: center; gap: 8px; margin-bottom: 8px; }
-.field label { color: var(--text-secondary); font-size: 13px; }
-.field small { grid-column: 1 / -1; color: var(--text-secondary); font-size: 11.5px; margin-top: -4px; }
-input, select { width: 100%; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-primary); border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px; }
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-input[type=checkbox] { width: auto; }
-.check { display: flex; gap: 8px; align-items: center; color: var(--text-secondary); font-size: 13px; margin: 6px 0; cursor: pointer; }
-button.btn { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 7px 14px; font: inherit; cursor: pointer; }
-button.btn:hover { border-color: #555; }
-button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-button.btn.primary:hover { filter: brightness(1.1); }
-button.btn.danger { border-color: #6b2d2d; color: #ffb3b3; }
-button.btn:disabled { opacity: .45; cursor: default; }
-button.link { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }
-.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.row > label { color: var(--text-secondary); font-size: 13px; }
-.row input, .row select { width: auto; }
-.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-.card h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
+html, body { margin: 0; background: var(--bg); color: var(--text-primary); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+.hidden { display: none !important; }
 .muted { color: var(--text-secondary); }
-.small { font-size: 12px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-bottom: 16px; }
-.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-.tile .k { color: var(--text-secondary); font-size: 12px; }
-.tile .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
-.tile .s { color: var(--text-secondary); font-size: 11.5px; margin-top: 2px; }
-.pos { color: var(--up); } .neg { color: var(--down); }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
-th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
-th { color: var(--text-secondary); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--surface-1); cursor: default; }
-th.sortable { cursor: pointer; } th.sortable:hover { color: var(--text-primary); }
-th:first-child, td:first-child { text-align: left; }
-td.l, th.l { text-align: left; }
-tbody tr { cursor: pointer; }
-tbody tr:hover { background: var(--surface-2); }
-tbody tr.sel { background: #1d2a3a; }
-.tablewrap { max-height: 460px; overflow: auto; border-radius: 6px; }
+.faint { color: var(--text-tertiary); }
+.num { font-variant-numeric: tabular-nums; }
+.pos { color: var(--up-text); } .neg { color: var(--down); }
+
+/* ---------- header ---------- */
+header { height: 56px; display: flex; align-items: center; gap: 32px; padding: 0 24px; background: var(--surface-1); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 10; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 15px; white-space: nowrap; }
+.logo { width: 24px; height: 24px; border-radius: 6px; background: var(--accent); display: grid; place-items: center; }
+.logo svg { width: 14px; height: 14px; }
+nav { display: flex; gap: 4px; height: 100%; }
+nav button { position: relative; background: none; border: 0; padding: 0 14px; color: var(--text-secondary); cursor: pointer; font-size: 14px; }
+nav button:hover { color: var(--text-primary); }
+nav button.on { color: var(--text-primary); font-weight: 600; }
+nav button.on::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: -1px; height: 2px; background: var(--accent); border-radius: 2px; }
+nav button .dot { position: absolute; top: 16px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+.status-pill { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.led { width: 8px; height: 8px; border-radius: 50%; background: var(--text-tertiary); flex: none; }
+.led.ok { background: var(--up); } .led.warn { background: var(--warn); }
+.led.live { background: var(--up); box-shadow: 0 0 0 0 rgba(10,172,35,.6); animation: ping 1.6s infinite; }
+@keyframes ping { 70% { box-shadow: 0 0 0 6px rgba(10,172,35,0); } 100% { box-shadow: 0 0 0 0 rgba(10,172,35,0); } }
+
+/* ---------- layout ---------- */
+.layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: calc(100vh - 56px); }
+aside { background: var(--surface-1); border-right: 1px solid var(--border); padding: 24px 20px 32px; position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; }
+main { padding: 24px 32px 64px; max-width: 1320px; width: 100%; }
+.layout.full { grid-template-columns: minmax(0, 1fr); } .layout.full aside { display: none; } .layout.full main { margin: 0 auto; max-width: 960px; }
+
+/* ---------- rules panel ---------- */
+.aside-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+.aside-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.group { padding: 16px 0; border-top: 1px solid var(--border); }
+.group:first-of-type { border-top: 0; padding-top: 0; }
+.overline { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-tertiary); margin: 0 0 12px; }
+.f { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin-bottom: 4px; }
+.f > label { color: var(--text-secondary); font-size: 13px; }
+.f.stack { flex-direction: column; align-items: stretch; gap: 6px; }
+details.more { border-top: 1px solid var(--border); padding-top: 12px; }
+details.more summary { list-style: none; cursor: pointer; color: var(--text-secondary); font-size: 13px; display: flex; align-items: center; gap: 6px; padding: 6px 0; user-select: none; }
+details.more summary::-webkit-details-marker { display: none; }
+details.more summary::before { content: "›"; display: inline-block; transition: transform .15s; font-size: 16px; line-height: 1; }
+details.more[open] summary::before { transform: rotate(90deg); }
+details.more summary:hover { color: var(--text-primary); }
+details.more .inner { padding-top: 8px; }
+
+/* inputs */
+.inp { display: inline-flex; align-items: center; height: 34px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; gap: 6px; transition: border-color .12s; }
+.inp:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.inp input, .inp select { background: none; border: 0; outline: 0; padding: 0; min-width: 0; height: 100%; font-variant-numeric: tabular-nums; }
+.inp .u { color: var(--text-tertiary); font-size: 12px; white-space: nowrap; }
+.inp.w-sm { width: 104px; } .inp.w-sm input { width: 100%; text-align: right; }
+.inp.w-md { width: 160px; } .inp.w-md input { width: 100%; }
+.inp.w-full { width: 100%; } .inp.w-full input, .inp.w-full select { width: 100%; }
+.inp select { cursor: pointer; appearance: none; padding-right: 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%239aa3ae' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") right center no-repeat; }
+.inp select option { background: var(--surface-2); }
+input[type=date]::-webkit-calendar-picker-indicator { filter: invert(.7); cursor: pointer; }
+input[type=file] { font-size: 13px; color: var(--text-secondary); }
+input[type=file]::file-selector-button { background: var(--surface-3); color: var(--text-primary); border: 0; border-radius: 6px; padding: 7px 12px; margin-right: 10px; cursor: pointer; }
+
+/* segmented control */
+.seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px; }
+.seg button { border: 0; background: none; color: var(--text-secondary); padding: 0 12px; height: 28px; border-radius: 6px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+.seg button:hover { color: var(--text-primary); }
+.seg button.on { background: var(--surface-3); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.seg.full { display: flex; } .seg.full button { flex: 1; }
+.seg button:disabled { cursor: default; opacity: .5; }
+
+/* chips (multi-select toggles) */
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-secondary); cursor: pointer; font-size: 13px; }
+.chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text-primary); }
+.chip.on::before { content: "✓"; font-size: 11px; color: var(--accent); }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-primary); cursor: pointer; font-size: 14px; font-weight: 500; white-space: nowrap; transition: background .12s, border-color .12s, filter .12s; }
+.btn:hover { background: var(--surface-3); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.12); background: var(--accent); }
+.btn.lg { height: 44px; padding: 0 24px; font-size: 15px; }
+.btn.stop { background: transparent; border-color: #6b2d2d; color: #ffb3b3; }
+.btn.stop:hover { background: #2a1414; }
+.btn.ghost { background: none; border-color: transparent; color: var(--text-secondary); }
+.btn.ghost:hover { color: var(--text-primary); background: var(--surface-2); }
+.btn.sm { height: 30px; padding: 0 10px; font-size: 13px; }
+.btn:disabled { opacity: .5; cursor: default; filter: none; }
+.btn .spin { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: inherit; }
+.linkbtn:hover { text-decoration: underline; }
+
+/* ---------- surfaces ---------- */
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+.page-head h1 { font-size: 22px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+.page-head p { margin: 4px 0 0; color: var(--text-secondary); font-size: 13px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--r); padding: 20px; margin-bottom: 16px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; min-height: 30px; }
+.card-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.card-head .sub { font-size: 12px; color: var(--text-tertiary); font-weight: 400; margin-left: 8px; }
+.toolbar { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.toolbar .grow { flex: 1; }
+.lbl { display: flex; flex-direction: column; gap: 6px; }
+.lbl > span { font-size: 12px; color: var(--text-secondary); }
+.daterange { display: inline-flex; align-items: center; gap: 0; }
+.daterange .inp:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.daterange .inp:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; }
+.note { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--text-secondary); margin-top: 16px; }
+.note svg { flex: none; margin-top: 2px; }
+.msg { border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-top: 12px; }
+.msg.err { background: #2a1414; color: #ffc4c4; border: 1px solid #5a2626; }
+.msg.ok { background: #0f2414; color: #b6f0c0; border: 1px solid #1f4a28; }
+.msg.info { background: var(--surface-2); color: var(--text-secondary); }
+
+/* ---------- results ---------- */
+.summary { display: grid; grid-template-columns: minmax(220px, 1fr) 3fr; gap: 0; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--r); margin-bottom: 16px; overflow: hidden; }
+.hero { padding: 20px 24px; border-right: 1px solid var(--border); }
+.hero .k { font-size: 12px; color: var(--text-secondary); }
+.hero .v { font-size: 34px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15; margin: 4px 0; font-variant-numeric: tabular-nums; }
+.hero .s { font-size: 13px; color: var(--text-secondary); }
+.stats { display: grid; grid-template-columns: repeat(5, 1fr); }
+.stat { padding: 20px 16px; border-right: 1px solid var(--border); }
+.stat:last-child { border-right: 0; }
+.stat .k { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.stat .v { font-size: 22px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.stat .s { font-size: 12px; color: var(--text-tertiary); margin-top: 2px; white-space: nowrap; }
+.breakdown { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.breakdown .k { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-tertiary); margin-bottom: 6px; }
+.breakdown .row { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-secondary); padding: 1px 0; }
+.breakdown .row b { color: var(--text-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* empty states */
+.empty { text-align: center; padding: 48px 24px; }
+.empty h3 { margin: 12px 0 6px; font-size: 16px; font-weight: 600; }
+.empty p { margin: 0 auto 20px; color: var(--text-secondary); font-size: 13px; max-width: 420px; }
+.empty .ico { width: 44px; height: 44px; border-radius: 12px; background: var(--surface-2); display: inline-grid; place-items: center; color: var(--text-secondary); }
+
+/* tables */
+.tablewrap { max-height: 480px; overflow: auto; margin: 0 -20px -20px; border-top: 1px solid var(--border); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th { position: sticky; top: 0; z-index: 1; background: var(--surface-1); color: var(--text-tertiary); font-weight: 500; font-size: 12px; text-align: right; padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+td { text-align: right; padding: 9px 12px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { padding-left: 20px; } th:last-child, td:last-child { padding-right: 20px; }
+th.l, td.l { text-align: left; }
+th.sortable { cursor: pointer; user-select: none; } th.sortable:hover { color: var(--text-primary); }
+th.sorted { color: var(--text-primary); }
+tbody tr.click { cursor: pointer; }
+tbody tr.click:hover { background: var(--surface-2); }
+tbody tr.sel { background: var(--accent-soft) !important; box-shadow: inset 3px 0 0 var(--accent); }
+td .sub { color: var(--text-tertiary); margin-right: 6px; }
+.tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; background: var(--surface-2); color: var(--text-secondary); }
+.tag.long { color: var(--up-text); background: rgba(10,172,35,.12); }
+.tag.short { color: var(--down); background: rgba(235,98,99,.12); }
+.tag.best { color: var(--accent); background: var(--accent-soft); margin-left: 6px; }
+.bar { position: relative; display: inline-block; min-width: 96px; }
+.bar i { position: absolute; top: 50%; height: 18px; margin-top: -9px; right: 0; border-radius: 3px; opacity: .22; }
+.bar span { position: relative; }
+.use { visibility: hidden; }
+tr:hover .use, tr.sel .use { visibility: visible; }
+
+/* charts */
 .chartbox { position: relative; }
 canvas { display: block; width: 100%; }
-.tip { position: absolute; pointer-events: none; background: #0b0b0b; border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 12px; line-height: 1.4; white-space: nowrap; display: none; z-index: 3; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
-.tip b { font-weight: 600; }
-.log { background: #0d0d0d; border: 1px solid var(--border); border-radius: 6px; font: 12px/1.5 var(--mono); padding: 10px; height: 280px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
-.notice { border: 1px solid #5a4510; background: #2a210a; color: #f0d48a; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
-.err { border: 1px solid #6b2d2d; background: #2a1212; color: #ffc4c4; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 10px 0; }
-.ok-msg { border: 1px solid #1f5a2a; background: #0f2414; color: #b6f0c0; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 10px 0; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13px; }
-.kv div:nth-child(odd) { color: var(--text-secondary); }
-.kv div:nth-child(even) { font-variant-numeric: tabular-nums; }
-.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
-.seg button { background: var(--surface-2); color: var(--text-secondary); border: 0; padding: 7px 12px; font: inherit; cursor: pointer; }
-.seg button.on { background: var(--accent); color: #fff; }
-.legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-top: 6px; flex-wrap: wrap; }
-.legend i { display: inline-block; width: 14px; height: 2px; vertical-align: 3px; margin-right: 5px; }
-.hidden { display: none !important; }
-.progress { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; margin-top: 8px; }
+.tip { position: absolute; pointer-events: none; background: #0b0d10; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.5; white-space: nowrap; display: none; z-index: 3; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.legend { display: flex; gap: 16px; font-size: 12px; color: var(--text-secondary); margin-top: 12px; flex-wrap: wrap; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 16px; height: 2px; }
+.kbd { display: inline-block; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 11px; color: var(--text-secondary); font-family: var(--mono); line-height: 16px; }
+
+/* ---------- paper ---------- */
+.control { display: flex; align-items: center; gap: 24px; padding: 20px 24px; }
+.control .state { flex: 1; min-width: 0; }
+.control .state .big { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; }
+.control .state .led { width: 10px; height: 10px; }
+.control .state .meta { font-size: 13px; color: var(--text-secondary); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.control .opts { display: flex; gap: 12px; align-items: center; }
+.paper-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; }
+.side-stack .card { margin-bottom: 16px; }
+.big-num { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 13px; }
+.kv > div:nth-child(odd) { color: var(--text-secondary); }
+.kv > div:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
+.log { background: #0b0d10; border-radius: 8px; font: 12px/1.6 var(--mono); padding: 12px; height: 240px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; color: #c4cad1; }
+
+/* ---------- setup ---------- */
+.step { display: grid; grid-template-columns: 32px 1fr; gap: 16px; }
+.step-num { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 650; font-size: 14px; background: var(--surface-3); color: var(--text-secondary); }
+.step.done .step-num { background: var(--up); color: #fff; font-size: 0; }
+.step.done .step-num::after { content: "✓"; font-size: 15px; }
+.step h3 { margin: 4px 0 4px; font-size: 16px; font-weight: 600; }
+.step .desc { margin: 0 0 16px; color: var(--text-secondary); font-size: 13px; }
+.progress { height: 4px; background: var(--surface-3); border-radius: 2px; overflow: hidden; margin-top: 12px; }
 .progress div { height: 100%; background: var(--accent); width: 30%; animation: slide 1.2s infinite ease-in-out; }
 @keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
-ol.steps { padding-left: 18px; margin: 0; } ol.steps li { margin-bottom: 6px; }
-a { color: var(--accent); }
-@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--border); } .grid2 { grid-template-columns: 1fr; } nav { margin-left: 0; } header { flex-wrap: wrap; } }
+.or { display: flex; align-items: center; gap: 12px; color: var(--text-tertiary); font-size: 12px; margin: 20px 0; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.filelist { margin: 0; padding: 0; list-style: none; }
+.filelist li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--grid); font-size: 13px; }
+.filelist li:first-child { border-top: 0; }
+.filelist .name { font-weight: 500; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* toast */
+#toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--surface-3); border: 1px solid var(--border-strong); color: var(--text-primary); padding: 10px 16px; border-radius: 10px; font-size: 13px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; z-index: 20; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+@media (max-width: 1180px) {
+  .summary { grid-template-columns: 1fr; } .hero { border-right: 0; border-bottom: 1px solid var(--border); }
+  .paper-grid { grid-template-columns: 1fr; }
+  .breakdown { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; } aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  header { gap: 12px; padding: 0 12px; overflow-x: auto; } .status-pill span.t { display: none; }
+  main { padding: 16px; } .stats { grid-template-columns: repeat(2, 1fr); }
+  .control { flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
 <header>
-  <div>
-    <h1>ORB Strategy Lab</h1>
-    <div class="sub">15-minute opening range breakout · backtest & paper trade</div>
+  <div class="brand">
+    <span class="logo"><svg viewBox="0 0 14 14" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><path d="M1 10l3.5-4 3 2.5L13 2"/></svg></span>
+    ORB Strategy Lab
   </div>
   <nav id="tabs">
     <button data-tab="backtest" class="on">Backtest</button>
-    <button data-tab="compare">Compare settings</button>
-    <button data-tab="paper">Paper trading</button>
-    <button data-tab="setup">Setup & data</button>
+    <button data-tab="compare">Compare</button>
+    <button data-tab="paper">Paper trade</button>
+    <button data-tab="setup">Data &amp; keys<span class="dot hidden" id="setupDot"></span></button>
   </nav>
-  <span id="keychip" class="chip bad">Keys not set</span>
+  <div class="status-pill" id="statusPill"><span class="led"></span><span class="t">Loading…</span></div>
 </header>
 
-<div class="layout">
+<div class="layout" id="layout">
+<!-- ================= RULES PANEL ================= -->
 <aside>
-  <h2>Strategy rules</h2>
-  <div class="field"><label for="c_symbol">Symbol</label><input id="c_symbol" data-k="symbol"></div>
-  <div class="field"><label for="c_range_minutes">Opening range (min)</label><input id="c_range_minutes" data-k="range_minutes" type="number" min="1"></div>
-  <div class="field"><label for="c_confirm_minutes">Confirm candle (min)</label><input id="c_confirm_minutes" data-k="confirm_minutes" type="number" min="1">
-    <small>Breakout counts when this candle closes outside the range. 1 = any 1-min close.</small></div>
-  <div class="field"><label for="c_stop_mode">Stop</label>
-    <select id="c_stop_mode" data-k="stop_mode"><option value="range">Other side</option><option value="mid">Midpoint</option></select></div>
-  <div class="field"><label for="c_reward_risk">Target (R multiple)</label><input id="c_reward_risk" data-k="reward_risk" type="number" step="0.1" min="0.1"></div>
-  <div class="field"><label for="c_session_open">Session open (ET)</label><input id="c_session_open" data-k="session_open"></div>
-  <div class="field"><label for="c_entry_cutoff">No entries after (ET)</label><input id="c_entry_cutoff" data-k="entry_cutoff"></div>
-  <div class="field"><label for="c_flatten_time">Flat by (ET)</label><input id="c_flatten_time" data-k="flatten_time"></div>
-  <div class="field"><label for="c_max_trades_per_day">Max trades / day</label><input id="c_max_trades_per_day" data-k="max_trades_per_day" type="number" min="1"></div>
-  <div class="field"><label for="c_min_range_pct">Min range width %</label><input id="c_min_range_pct" data-k="min_range_pct" type="number" step="0.05" min="0"></div>
-  <div class="field"><label for="c_max_range_pct">Max range width %</label><input id="c_max_range_pct" data-k="max_range_pct" type="number" step="0.05" min="0">
-    <small>Skip days whose range is narrower/wider than this % of price. 0 = off.</small></div>
-  <div class="field"><label for="c_qty">Shares per trade</label><input id="c_qty" data-k="qty" type="number" min="1"></div>
-  <div class="field"><label for="c_slippage">Slippage $/share</label><input id="c_slippage" data-k="slippage" type="number" step="0.01" min="0">
-    <small>Backtest only: cost per share on entry and again on exit.</small></div>
-  <label class="check"><input type="checkbox" id="c_long_only" data-k="long_only"> Long trades only</label>
-  <div class="row" style="margin-top:12px"><button class="btn" id="resetCfg">Reset to defaults</button></div>
-  <p class="muted small" style="margin-top:14px">These rules are used by Backtest, Compare (as the base) and Paper trading. They're saved in this browser.</p>
+  <div class="aside-head">
+    <h2>Rules</h2>
+    <button class="linkbtn hidden" id="resetCfg" style="font-size:12px">Reset <span id="changedCount"></span></button>
+  </div>
+
+  <div class="group">
+    <div class="f"><label for="c_symbol">Symbol</label><span class="inp w-sm"><input id="c_symbol" data-k="symbol" style="text-transform:uppercase"></span></div>
+  </div>
+
+  <div class="group">
+    <p class="overline">Opening range</p>
+    <div class="f"><label for="c_range_minutes">Range length</label><span class="inp w-sm"><input id="c_range_minutes" data-k="range_minutes" type="number" min="1"><span class="u">min</span></span></div>
+    <div class="f"><label for="c_confirm_minutes" title="A breakout counts when a candle of this length closes outside the range. 1 = any 1-minute close.">Confirm candle</label><span class="inp w-sm"><input id="c_confirm_minutes" data-k="confirm_minutes" type="number" min="1"><span class="u">min</span></span></div>
+    <div class="f"><label for="c_entry_cutoff">Last entry</label><span class="inp w-sm"><input id="c_entry_cutoff" data-k="entry_cutoff" maxlength="5"><span class="u">ET</span></span></div>
+  </div>
+
+  <div class="group">
+    <p class="overline">Exits</p>
+    <div class="f stack"><label>Stop at</label>
+      <div class="seg full" data-seg="stop_mode"><button data-v="range">Other side of range</button><button data-v="mid">Midpoint</button></div>
+      <input type="hidden" data-k="stop_mode" id="c_stop_mode"></div>
+    <div class="f"><label for="c_reward_risk">Target</label><span class="inp w-sm"><input id="c_reward_risk" data-k="reward_risk" type="number" step="0.1" min="0.1"><span class="u">× risk</span></span></div>
+  </div>
+
+  <div class="group">
+    <p class="overline">Trades</p>
+    <div class="f stack"><label>Direction</label>
+      <div class="seg full" data-seg="long_only"><button data-v="false">Long &amp; short</button><button data-v="true">Long only</button></div>
+      <input type="hidden" data-k="long_only" id="c_long_only"></div>
+    <div class="f"><label for="c_qty">Size</label><span class="inp w-sm"><input id="c_qty" data-k="qty" type="number" min="1"><span class="u">shares</span></span></div>
+  </div>
+
+  <details class="more" id="moreRules">
+    <summary>More rules</summary>
+    <div class="inner">
+      <div class="f"><label for="c_max_trades_per_day">Max trades / day</label><span class="inp w-sm"><input id="c_max_trades_per_day" data-k="max_trades_per_day" type="number" min="1"></span></div>
+      <div class="f"><label for="c_session_open">Session open</label><span class="inp w-sm"><input id="c_session_open" data-k="session_open" maxlength="5"><span class="u">ET</span></span></div>
+      <div class="f"><label for="c_flatten_time">Flat by</label><span class="inp w-sm"><input id="c_flatten_time" data-k="flatten_time" maxlength="5"><span class="u">ET</span></span></div>
+      <div class="f"><label for="c_min_range_pct" title="Skip days whose opening range is narrower than this % of price. 0 = off.">Skip range under</label><span class="inp w-sm"><input id="c_min_range_pct" data-k="min_range_pct" type="number" step="0.05" min="0"><span class="u">%</span></span></div>
+      <div class="f"><label for="c_max_range_pct" title="Skip days whose opening range is wider than this % of price. 0 = off.">Skip range over</label><span class="inp w-sm"><input id="c_max_range_pct" data-k="max_range_pct" type="number" step="0.05" min="0"><span class="u">%</span></span></div>
+      <div class="f"><label for="c_slippage" title="Backtest only: cost per share on entry and again on exit.">Slippage</label><span class="inp w-sm"><input id="c_slippage" data-k="slippage" type="number" step="0.01" min="0"><span class="u">$/sh</span></span></div>
+      <p class="faint" style="font-size:12px;margin:8px 0 0">0 turns a range filter off. Slippage only affects backtests.</p>
+    </div>
+  </details>
 </aside>
 
 <main>
 <!-- ================= BACKTEST ================= -->
 <section id="tab-backtest">
-  <div class="card">
-    <div class="row">
-      <label for="bt_file">Data</label><select id="bt_file" class="filesel" style="min-width:240px"></select>
-      <label for="bt_start">From</label><input id="bt_start" type="date">
-      <label for="bt_end">To</label><input id="bt_end" type="date">
-      <button class="btn primary" id="bt_run">Run backtest</button>
-      <span id="bt_busy" class="muted small"></span>
+  <div class="page-head"><div><h1>Backtest</h1><p>Run the rules on the left over past 1-minute data.</p></div></div>
+
+  <div id="bt_onboard" class="card hidden">
+    <div class="empty">
+      <span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg></span>
+      <h3>Add some price data to start</h3>
+      <p>Download 1-minute bars from Alpaca or upload your own CSV. It takes about a minute.</p>
+      <button class="btn primary" data-goto="setup">Get data</button>
     </div>
-    <div id="bt_nofiles" class="muted small hidden" style="margin-top:10px">No data yet. Go to <button class="link" data-goto="setup">Setup & data</button> to download 1-minute bars from Alpaca or upload a CSV.</div>
-    <div id="bt_err"></div>
   </div>
-  <div id="bt_out" class="hidden">
-    <div class="tiles" id="bt_tiles"></div>
+
+  <div id="bt_main">
     <div class="card">
-      <h3>Equity curve <span class="muted small" style="font-weight:400">· cumulative R after each trade</span></h3>
-      <div class="chartbox"><canvas id="eqChart" height="260"></canvas><div class="tip" id="eqTip"></div></div>
-      <div id="bt_notes" class="muted small" style="margin-top:8px"></div>
-    </div>
-    <div class="card" id="dayCard">
-      <h3 id="dayTitle">Trade chart</h3>
-      <div class="muted small" id="dayHint">Click a trade in the list below to see that day's 1-minute chart with the range, entry, stop, target and exit.</div>
-      <div class="chartbox"><canvas id="dayChart" height="340"></canvas><div class="tip" id="dayTip"></div></div>
-      <div class="legend" id="dayLegend"></div>
-    </div>
-    <div class="card">
-      <div class="row" style="justify-content:space-between;margin-bottom:8px">
-        <h3 style="margin:0">Trades</h3>
-        <button class="btn" id="bt_csv">Download trades CSV</button>
+      <div class="toolbar">
+        <label class="lbl grow"><span>Data</span><span class="inp w-full"><select id="bt_file" class="filesel"></select></span></label>
+        <div class="lbl"><span>Dates <span class="faint">(optional)</span></span>
+          <div class="daterange"><span class="inp"><input id="bt_start" type="date" aria-label="From"></span><span class="inp"><input id="bt_end" type="date" aria-label="To"></span></div></div>
+        <button class="btn primary lg" id="bt_run">Run backtest</button>
       </div>
-      <div class="tablewrap"><table id="tradeTable"><thead></thead><tbody></tbody></table></div>
+      <div id="bt_err"></div>
+    </div>
+
+    <div id="bt_placeholder" class="card">
+      <div class="empty" style="padding:32px">
+        <h3 style="margin-top:0">Ready when you are</h3>
+        <p style="margin-bottom:0">Press <b>Run backtest</b> to see the results, the equity curve and a chart of every trade.</p>
+      </div>
+    </div>
+
+    <div id="bt_out" class="hidden">
+      <div class="summary">
+        <div class="hero" id="bt_hero"></div>
+        <div class="stats" id="bt_stats"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Equity curve<span class="sub">cumulative R after each trade · click a point to see the trade</span></h3></div>
+        <div class="chartbox"><canvas id="eqChart" height="240"></canvas><div class="tip" id="eqTip"></div></div>
+        <div class="breakdown" id="bt_breakdown"></div>
+      </div>
+
+      <div class="card" id="dayCard">
+        <div class="card-head">
+          <h3 id="dayTitle">Trade</h3>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="faint" style="font-size:12px"><span class="kbd">↑</span> <span class="kbd">↓</span> to step</span>
+            <button class="btn sm" id="prevTrade" aria-label="Previous trade">‹ Prev</button>
+            <button class="btn sm" id="nextTrade" aria-label="Next trade">Next ›</button>
+          </div>
+        </div>
+        <div class="chartbox"><canvas id="dayChart" height="320"></canvas><div class="tip" id="dayTip"></div></div>
+        <div class="legend" id="dayLegend"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Trades<span class="sub" id="tradeCount"></span></h3><button class="btn sm" id="bt_csv">Download CSV</button></div>
+        <div class="tablewrap"><table id="tradeTable"><thead></thead><tbody></tbody></table></div>
+      </div>
     </div>
   </div>
 </section>
 
 <!-- ================= COMPARE ================= -->
 <section id="tab-compare" class="hidden">
+  <div class="page-head"><div><h1>Compare</h1><p>Backtest every combination below. Everything else comes from the rules on the left.</p></div></div>
   <div class="card">
-    <h3>Compare settings</h3>
-    <p class="muted small" style="margin-top:-4px">Runs a backtest for every combination below, using the rules in the left panel for everything else. Comma-separated lists.</p>
-    <div class="row" style="margin-bottom:10px">
-      <label for="cp_file">Data</label><select id="cp_file" class="filesel" style="min-width:240px"></select>
-      <label for="cp_start">From</label><input id="cp_start" type="date">
-      <label for="cp_end">To</label><input id="cp_end" type="date">
+    <div class="toolbar" style="margin-bottom:20px">
+      <label class="lbl grow"><span>Data</span><span class="inp w-full"><select id="cp_file" class="filesel"></select></span></label>
+      <div class="lbl"><span>Dates <span class="faint">(optional)</span></span>
+        <div class="daterange"><span class="inp"><input id="cp_start" type="date" aria-label="From"></span><span class="inp"><input id="cp_end" type="date" aria-label="To"></span></div></div>
     </div>
-    <div class="grid2">
-      <div>
-        <div class="field"><label for="g_rr">Target R multiples</label><input id="g_rr" value="1, 1.5, 2, 3" style="width:100%"></div>
-        <div class="field"><label for="g_confirm">Confirm candle (min)</label><input id="g_confirm" value="1, 5"></div>
-        <div class="field"><label for="g_range">Opening range (min)</label><input id="g_range" value="5, 15, 30"></div>
-      </div>
-      <div>
-        <div class="field"><label for="g_cutoff">No entries after</label><input id="g_cutoff" value="11:30"></div>
-        <label class="check"><input type="checkbox" id="g_stop_range" checked> Stop: other side of range</label>
-        <label class="check"><input type="checkbox" id="g_stop_mid" checked> Stop: range midpoint</label>
-      </div>
+    <div class="toolbar">
+      <label class="lbl"><span>Target (× risk)</span><span class="inp w-md"><input id="g_rr" value="1, 1.5, 2, 3"></span></label>
+      <label class="lbl"><span>Confirm candle (min)</span><span class="inp w-md"><input id="g_confirm" value="1, 5"></span></label>
+      <label class="lbl"><span>Range length (min)</span><span class="inp w-md"><input id="g_range" value="5, 15, 30"></span></label>
+      <label class="lbl"><span>Last entry (ET)</span><span class="inp w-md"><input id="g_cutoff" value="11:30"></span></label>
+      <div class="lbl"><span>Stop at</span><div class="chips"><button class="chip on" id="g_stop_range">Other side</button><button class="chip on" id="g_stop_mid">Midpoint</button></div></div>
     </div>
-    <div class="row" style="margin-top:8px"><button class="btn primary" id="cp_run">Run comparison</button><span id="cp_count" class="muted small"></span><span id="cp_busy" class="muted small"></span></div>
+    <div class="toolbar" style="margin-top:20px;align-items:center">
+      <button class="btn primary lg" id="cp_run">Run comparison</button>
+      <span class="muted" style="font-size:13px" id="cp_count"></span>
+    </div>
+    <div class="note"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M8 7v4M8 5v.01" stroke-linecap="round"/></svg>
+      <span>Separate values with commas. The best row on past data is usually luckier than it looks: pick settings on one date range, then confirm them on a later one you didn't use.</span></div>
     <div id="cp_err"></div>
   </div>
-  <div class="notice">Picking the best row from a big table is the easiest way to fool yourself (it fits the past, not the future). Find good settings on one date range, then check them on a later range you didn't use, and in paper trading.</div>
   <div class="card hidden" id="cp_out">
-    <div class="tablewrap" style="max-height:620px"><table id="cmpTable"><thead></thead><tbody></tbody></table></div>
-    <p class="muted small">Click a column to sort. Click a row to load those settings into the left panel.</p>
+    <div class="card-head"><h3>Results<span class="sub" id="cp_sub"></span></h3><span class="faint" style="font-size:12px">Click a column to sort · <b style="font-weight:500;color:var(--text-secondary)">Use</b> loads a row into the rules</span></div>
+    <div class="tablewrap" style="max-height:640px"><table id="cmpTable"><thead></thead><tbody></tbody></table></div>
   </div>
 </section>
 
 <!-- ================= PAPER ================= -->
 <section id="tab-paper" class="hidden">
-  <div class="notice">Paper trading uses fake money on your Alpaca <b>paper</b> account. This app never connects to a live-money account. Leave this app (and its window) open during market hours: it trades only while it is running.</div>
-  <div class="card">
-    <div class="row">
-      <span class="seg" id="modeSeg"><button data-v="dry" class="on">Signals only (dry run)</button><button data-v="orders">Place paper orders</button></span>
-      <label for="pp_feed">Data feed</label>
-      <select id="pp_feed"><option value="iex">IEX (free)</option><option value="sip">SIP (paid plan)</option></select>
-      <button class="btn primary" id="pp_start">Start</button>
-      <button class="btn" id="pp_stop" disabled>Stop</button>
-      <button class="btn danger" id="pp_flat" disabled title="Cancel this symbol's open orders and close its position now">Close position now</button>
+  <div class="page-head"><div><h1>Paper trade</h1><p>Runs the rules live on your Alpaca paper account (fake money) while this app is open.</p></div></div>
+
+  <div class="card control">
+    <div class="state">
+      <div class="big"><span class="led" id="pp_led"></span><span id="pp_state">Not running</span></div>
+      <div class="meta" id="pp_meta">Uses the rules on the left at the moment you press Start.</div>
     </div>
-    <div id="pp_err"></div>
-    <p class="muted small" style="margin:10px 0 0">Uses the rules in the left panel at the moment you press Start. To change rules, stop, edit, and start again.</p>
+    <div class="opts" id="pp_opts">
+      <div class="seg" id="modeSeg"><button data-v="dry" class="on">Signals only</button><button data-v="orders">Place orders</button></div>
+      <span class="inp" title="IEX is free. SIP needs a paid Alpaca data plan."><select id="pp_feed"><option value="iex">IEX feed</option><option value="sip">SIP feed</option></select></span>
+    </div>
+    <button class="btn primary lg" id="pp_toggle" style="min-width:120px">Start</button>
   </div>
-  <div class="grid2">
-    <div class="card"><h3>Status</h3><div class="kv" id="pp_status"><div>State</div><div>Not running</div></div></div>
-    <div class="card"><h3>Account & position</h3><div class="kv" id="pp_acct"><div>Account</div><div>—</div></div></div>
+  <div id="pp_err"></div>
+
+  <div class="paper-grid">
+    <div>
+      <div class="card">
+        <div class="card-head"><h3 id="pp_chartTitle">Today</h3><span class="faint" style="font-size:12px" id="pp_range"></span></div>
+        <div class="chartbox"><canvas id="liveChart" height="320"></canvas><div class="tip" id="liveTip"></div></div>
+        <div class="legend" id="liveLegend"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Today's signals</h3></div>
+        <div class="tablewrap" style="max-height:none"><table id="sigTable"><thead><tr><th class="l">Time</th><th class="l">Side</th><th>Close</th><th>Stop</th><th>Target</th><th class="l">Result</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+    <div class="side-stack">
+      <div class="card">
+        <div class="card-head" style="margin-bottom:8px"><h3>Account</h3><span class="faint" style="font-size:12px" id="pp_acctno"></span></div>
+        <div class="big-num" id="pp_equity">—</div>
+        <div class="muted" style="font-size:13px;margin-bottom:16px" id="pp_today">Equity</div>
+        <div class="kv" id="pp_acct"></div>
+      </div>
+      <div class="card">
+        <div class="card-head" style="margin-bottom:12px"><h3>Position</h3></div>
+        <div id="pp_pos" class="muted" style="font-size:13px">None</div>
+        <button class="btn stop hidden" id="pp_flat" style="width:100%;margin-top:16px">Close position now</button>
+      </div>
+      <div class="card">
+        <div class="card-head" style="margin-bottom:12px"><h3>Session</h3></div>
+        <div class="kv" id="pp_session"><div>Status</div><div>—</div></div>
+      </div>
+    </div>
   </div>
+
   <div class="card">
-    <h3 id="pp_chartTitle">Today</h3>
-    <div class="chartbox"><canvas id="liveChart" height="320"></canvas><div class="tip" id="liveTip"></div></div>
-    <div class="legend" id="liveLegend"></div>
-  </div>
-  <div class="card">
-    <h3>Today's signals</h3>
-    <table id="sigTable"><thead><tr><th class="l">Time</th><th class="l">Side</th><th>Close</th><th>Stop</th><th>Target</th><th class="l">What happened</th></tr></thead><tbody><tr><td class="l muted" colspan="6">None yet</td></tr></tbody></table>
-  </div>
-  <div class="card">
-    <h3>Log</h3>
-    <div class="log" id="pp_log"></div>
-    <p class="muted small" style="margin-bottom:0">Also saved to data/orb_paper_log.txt next to the app.</p>
+    <div class="card-head"><h3>Log</h3><span class="faint" style="font-size:12px">also saved to data/orb_paper_log.txt</span></div>
+    <div class="log" id="pp_log"><span class="faint">Nothing yet.</span></div>
   </div>
 </section>
 
 <!-- ================= SETUP ================= -->
 <section id="tab-setup" class="hidden">
+  <div class="page-head"><div><h1>Data &amp; keys</h1><p>Two steps, once. Keys are only needed for downloading from Alpaca and paper trading.</p></div></div>
+
   <div class="card">
-    <h3>1. Alpaca paper keys</h3>
-    <ol class="steps muted small">
-      <li>Make a free account at <a href="https://alpaca.markets" target="_blank" rel="noopener">alpaca.markets</a>.</li>
-      <li>Switch to your <b>Paper</b> account in the dashboard and generate API keys there.</li>
-      <li>Paste them here. They're checked against your paper account and only ever sent to Alpaca.</li>
-    </ol>
-    <div id="keyState" class="small" style="margin:10px 0"></div>
-    <div class="row" style="margin-top:6px">
-      <input id="k_key" placeholder="API key ID" autocomplete="off" style="width:240px">
-      <input id="k_secret" placeholder="Secret key" type="password" autocomplete="off" style="width:300px">
+    <div class="step" id="step1">
+      <div class="step-num">1</div>
+      <div>
+        <h3>Connect your Alpaca paper account</h3>
+        <p class="desc">Make a free account at <a href="https://alpaca.markets" target="_blank" rel="noopener">alpaca.markets</a>, switch to <b>Paper</b> in the dashboard, and generate API keys there. They're checked here and only ever sent to Alpaca.</p>
+        <div id="keyDone" class="hidden">
+          <div class="msg ok" style="margin-top:0;display:flex;justify-content:space-between;align-items:center"><span id="keyDoneText"></span><button class="linkbtn" id="k_change">Change</button></div>
+        </div>
+        <div id="keyForm">
+          <div class="toolbar">
+            <label class="lbl grow"><span>API key ID</span><span class="inp w-full"><input id="k_key" autocomplete="off" spellcheck="false"></span></label>
+            <label class="lbl grow"><span>Secret key</span><span class="inp w-full"><input id="k_secret" type="password" autocomplete="off"></span></label>
+            <button class="btn primary lg" id="k_save">Connect</button>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap;gap:8px">
+            <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text-secondary);cursor:pointer"><input type="checkbox" id="k_remember" checked> Remember on this computer</label>
+            <button class="linkbtn hidden" id="k_forget" style="font-size:13px">Forget saved keys</button>
+          </div>
+        </div>
+        <div id="k_msg"></div>
+      </div>
     </div>
-    <label class="check"><input type="checkbox" id="k_remember" checked> Remember on this computer (saved in orb_keys.json next to the app)</label>
-    <div class="row"><button class="btn primary" id="k_save">Check & save keys</button><button class="btn" id="k_forget">Forget saved keys</button></div>
-    <div id="k_msg"></div>
   </div>
 
   <div class="card">
-    <h3>2. Get 1-minute data</h3>
-    <div class="row">
-      <label for="d_symbol">Symbol</label><input id="d_symbol" value="SPY" style="width:90px">
-      <label for="d_start">From</label><input id="d_start" type="date">
-      <label for="d_end">To</label><input id="d_end" type="date">
-      <label for="d_feed">Feed</label>
-      <select id="d_feed"><option value="sip">SIP (all exchanges)</option><option value="iex">IEX only</option></select>
-      <button class="btn primary" id="d_go">Download from Alpaca</button>
+    <div class="step" id="step2">
+      <div class="step-num">2</div>
+      <div>
+        <h3>Get 1-minute price data</h3>
+        <p class="desc">A year of SPY is about 100,000 bars and downloads in under a minute.</p>
+        <div class="toolbar">
+          <label class="lbl"><span>Symbol</span><span class="inp" style="width:96px"><input id="d_symbol" value="SPY" style="width:100%;text-transform:uppercase"></span></label>
+          <div class="lbl"><span>Dates</span><div class="daterange"><span class="inp"><input id="d_start" type="date" aria-label="From"></span><span class="inp"><input id="d_end" type="date" aria-label="To"></span></div></div>
+          <label class="lbl" title="SIP covers every exchange, so prices match normal charts. Free accounts can use it for history (not the last 15 minutes)."><span>Feed</span><span class="inp"><select id="d_feed"><option value="sip">SIP · all exchanges</option><option value="iex">IEX only</option></select></span></label>
+          <button class="btn primary lg" id="d_go">Download</button>
+        </div>
+        <div id="d_status"></div>
+        <div class="or">or</div>
+        <div class="toolbar" style="align-items:center">
+          <input id="u_file" type="file" accept=".csv,text/csv">
+          <button class="btn" id="u_go">Upload CSV</button>
+        </div>
+        <p class="faint" style="font-size:12px;margin:8px 0 0">Columns: timestamp, open, high, low, close, volume (optional). Timestamps are bar start times; ones without a timezone are read as New York time.</p>
+        <div id="u_msg"></div>
+      </div>
     </div>
-    <p class="muted small">SIP covers every exchange, so prices match what you see on charts; free accounts can use it for history (just not the last 15 minutes). If it's refused, pick IEX. A year of SPY is about 100k bars and takes under a minute.</p>
-    <div id="d_status"></div>
-    <hr style="border:0;border-top:1px solid var(--border);margin:16px 0">
-    <div class="row">
-      <label for="u_file">Or upload a CSV</label><input id="u_file" type="file" accept=".csv,text/csv" style="width:auto">
-      <button class="btn" id="u_go">Upload</button>
-    </div>
-    <p class="muted small">Header: timestamp,open,high,low,close[,volume]. Timestamps are 1-minute bar start times (ISO 8601). Times without a timezone are read as New York time.</p>
-    <div id="u_msg"></div>
   </div>
 
   <div class="card">
-    <h3>Data files</h3>
-    <table id="fileTable"><thead><tr><th class="l">File</th><th class="l">Dates</th><th>Days</th><th>Size</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="card-head" style="margin-bottom:4px"><h3>Your data files</h3></div>
+    <ul class="filelist" id="fileList"></ul>
   </div>
 </section>
 </main>
 </div>
+<div id="toast"></div>
 
 <script>
 "use strict";
@@ -316,40 +549,64 @@ async function call(path, body, opts = {}) {
   if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
   return j;
 }
-const showErr = (el, e) => { $(el).innerHTML = e ? `<div class="err">${esc(e.message || e)}</div>` : ""; };
-const showOk = (el, m) => { $(el).innerHTML = `<div class="ok-msg">${esc(m)}</div>`; };
-const fmtR = (r, d = 2) => (r > 0 ? "+" : "") + r.toFixed(d) + "R";
-const fmtUsd = (v) => (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const showErr = (el, e) => { $(el).innerHTML = e ? `<div class="msg err">${esc(e.message || e)}</div>` : ""; };
+const showOk = (el, m) => { $(el).innerHTML = `<div class="msg ok">${esc(m)}</div>`; };
+const fmtR = (r, d = 2) => (r > 0 ? "+" : r < 0 ? "−" : "") + Math.abs(r).toFixed(d) + "R";
+const fmtUsd = (v) => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const cls = (v) => v > 0 ? "pos" : v < 0 ? "neg" : "";
+let toastT;
+function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 2400); }
+async function busy(btn, label, fn) {
+  const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = `<span class="spin"></span>${esc(label)}`;
+  try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = old; }
+}
 
 /* ---------------- tabs ---------------- */
+let curTab = "backtest";
 function showTab(t) {
+  curTab = t;
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   ["backtest", "compare", "paper", "setup"].forEach(x => $("tab-" + x).classList.toggle("hidden", x !== t));
+  $("layout").classList.toggle("full", t === "setup");   // the rules panel is irrelevant on setup
   localStorage.setItem("orb_tab", t);
-  if (t === "paper") { pollPaper(); setTimeout(() => drawLive(), 0); }
+  if (t === "paper") { pollPaper(); setTimeout(drawLive, 0); }
   if (t === "backtest" && lastBt) setTimeout(() => { drawEquity(); drawDay(); }, 0);
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
-document.querySelectorAll("[data-goto]").forEach(b => b.onclick = () => showTab(b.dataset.goto));
+document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) showTab(g.dataset.goto); });
 
-/* ---------------- config panel ---------------- */
+/* ---------------- rules panel ---------------- */
 let DEFAULTS = null;
 const cfgInputs = () => document.querySelectorAll("aside [data-k]");
 function readCfg() {
   const c = {};
-  cfgInputs().forEach(el => { c[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value; });
+  cfgInputs().forEach(el => { c[el.dataset.k] = el.dataset.k === "long_only" ? el.value === "true" : el.value; });
   return c;
 }
 function writeCfg(c) {
-  cfgInputs().forEach(el => {
-    const v = c[el.dataset.k];
-    if (v === undefined) return;
-    if (el.type === "checkbox") el.checked = !!v; else el.value = v;
+  cfgInputs().forEach(el => { const v = c[el.dataset.k]; if (v !== undefined) el.value = String(v); });
+  syncSegs(); cfgChanged(false);
+}
+function syncSegs() {
+  document.querySelectorAll("[data-seg]").forEach(seg => {
+    const v = document.querySelector(`[data-k="${seg.dataset.seg}"]`).value;
+    seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
   });
 }
-cfgInputs().forEach(el => el.addEventListener("change", () => localStorage.setItem("orb_cfg", JSON.stringify(readCfg()))));
-$("resetCfg").onclick = () => { writeCfg(DEFAULTS); localStorage.setItem("orb_cfg", JSON.stringify(readCfg())); };
+document.querySelectorAll("[data-seg]").forEach(seg => seg.querySelectorAll("button").forEach(b => b.onclick = () => {
+  document.querySelector(`[data-k="${seg.dataset.seg}"]`).value = b.dataset.v; syncSegs(); cfgChanged(true);
+}));
+const differs = (k, v) => !(String(v).toUpperCase() === String(DEFAULTS[k]).toUpperCase() || (typeof DEFAULTS[k] === "number" && v !== "" && +v === DEFAULTS[k]));
+function cfgChanged(save) {
+  if (!DEFAULTS) return;
+  if (save) localStorage.setItem("orb_cfg", JSON.stringify(readCfg()));
+  const c = readCfg();
+  const n = Object.keys(DEFAULTS).filter(k => k in c && differs(k, c[k])).length;
+  $("resetCfg").classList.toggle("hidden", n === 0);
+  $("changedCount").textContent = n ? `(${n} changed)` : "";
+}
+cfgInputs().forEach(el => el.addEventListener("input", () => cfgChanged(true)));
+$("resetCfg").onclick = () => { writeCfg(DEFAULTS); cfgChanged(true); toast("Rules reset to defaults"); };
 
 /* ---------------- status / files ---------------- */
 let STATUS = null;
@@ -358,36 +615,41 @@ async function refreshStatus() {
   if (!DEFAULTS) {
     DEFAULTS = STATUS.defaults;
     writeCfg(DEFAULTS);
-    try { writeCfg(JSON.parse(localStorage.getItem("orb_cfg") || "{}")); } catch (e) {}
+    try { writeCfg(Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("orb_cfg") || "{}"))); } catch (e) {}
+    const c = readCfg();
+    if (["max_trades_per_day","session_open","flatten_time","min_range_pct","max_range_pct","slippage"].some(k => differs(k, c[k]))) $("moreRules").open = true;
   }
-  const chip = $("keychip");
-  if (STATUS.paper_running) { chip.className = "chip live"; chip.textContent = "Paper trader running"; }
-  else if (STATUS.keys) { chip.className = "chip ok"; chip.textContent = "Alpaca paper keys " + (STATUS.key_hint || "set"); }
-  else { chip.className = "chip bad"; chip.textContent = "Keys not set"; }
-  $("keyState").innerHTML = STATUS.keys
-    ? `<span class="pos">●</span> Keys set (${esc(STATUS.key_hint)}) from ${esc(STATUS.key_source || "")}.`
-    : `<span style="color:var(--warn)">●</span> No keys yet. You can still backtest any CSV you upload.`;
-  renderFiles();
-  renderDownload();
+  const pill = $("statusPill"), files = STATUS.files;
+  if (STATUS.paper_running) pill.innerHTML = `<span class="led live"></span><span class="t">Paper trader running</span>`;
+  else if (STATUS.keys) pill.innerHTML = `<span class="led ok"></span><span class="t">Alpaca paper connected</span>`;
+  else pill.innerHTML = `<span class="led warn"></span><span class="t">Alpaca not connected</span>`;
+  $("setupDot").classList.toggle("hidden", STATUS.keys && files.length > 0);
+  $("step1").classList.toggle("done", STATUS.keys);
+  $("step2").classList.toggle("done", files.length > 0);
+  $("keyDone").classList.toggle("hidden", !STATUS.keys || keyEditing);
+  $("keyForm").classList.toggle("hidden", STATUS.keys && !keyEditing);
+  $("keyDoneText").textContent = `Connected with key ${STATUS.key_hint} (${STATUS.key_source}).`;
+  $("k_forget").classList.toggle("hidden", STATUS.key_source !== "saved keys file");
+  $("bt_onboard").classList.toggle("hidden", files.length > 0);
+  $("bt_main").classList.toggle("hidden", files.length === 0);
+  renderFiles(); renderDownload();
 }
 function renderFiles() {
   const files = STATUS.files;
   document.querySelectorAll(".filesel").forEach(sel => {
     const keep = sel.value || localStorage.getItem("orb_file");
-    sel.innerHTML = files.map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join("") || `<option value="">(no data files)</option>`;
+    sel.innerHTML = files.map(f => `<option value="${esc(f.name)}">${esc(f.name)}${f.first ? `  ·  ${esc(f.first)} → ${esc(f.last)}` : ""}</option>`).join("");
     if (files.some(f => f.name === keep)) sel.value = keep;
   });
-  $("bt_nofiles").classList.toggle("hidden", files.length > 0);
-  $("fileTable").tBodies[0].innerHTML = files.length ? files.map(f => `<tr>
-      <td class="l">${esc(f.name)}</td>
-      <td class="l">${f.first ? esc(f.first + " → " + f.last) : '<span class="muted">not loaded yet</span>'}</td>
-      <td>${f.days ?? ""}</td><td>${(f.size / 1048576).toFixed(1)} MB</td>
-      <td><button class="link" data-del="${esc(f.name)}">Delete</button></td></tr>`).join("")
-    : `<tr><td class="l muted" colspan="5">No data files yet</td></tr>`;
-  document.querySelectorAll("[data-del]").forEach(b => b.onclick = async (ev) => {
-    ev.stopPropagation();
-    if (!confirm("Delete " + b.dataset.del + "?")) return;
-    try { await call("/api/delete", { file: b.dataset.del }); refreshStatus(); } catch (e) { alert(e.message); }
+  $("fileList").innerHTML = files.length ? files.map(f => `<li>
+      <span class="name">${esc(f.name)}</span>
+      <span class="muted num">${f.first ? esc(f.first + " → " + f.last) + ` · ${f.days} days` : "not opened yet"}</span>
+      <span class="faint num" style="width:64px;text-align:right">${(f.size / 1048576).toFixed(1)} MB</span>
+      <button class="btn ghost sm" data-del="${esc(f.name)}">Delete</button></li>`).join("")
+    : `<li class="faint">No files yet. Download or upload one above.</li>`;
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    if (!confirm("Delete " + b.dataset.del + "? This can't be undone.")) return;
+    try { await call("/api/delete", { file: b.dataset.del }); toast("Deleted " + b.dataset.del); refreshStatus(); } catch (e) { alert(e.message); }
   });
 }
 document.querySelectorAll(".filesel").forEach(s => s.onchange = () => {
@@ -396,16 +658,18 @@ document.querySelectorAll(".filesel").forEach(s => s.onchange = () => {
 });
 
 /* ---------------- keys ---------------- */
-$("k_save").onclick = async () => {
-  $("k_msg").innerHTML = '<div class="muted small">Checking with Alpaca…</div>';
+let keyEditing = false;
+$("k_change").onclick = () => { keyEditing = true; refreshStatus(); };
+$("k_save").onclick = () => busy($("k_save"), "Checking…", async () => {
+  $("k_msg").innerHTML = "";
   try {
     const r = await call("/api/keys", { key: $("k_key").value, secret: $("k_secret").value, remember: $("k_remember").checked });
-    showOk("k_msg", `Connected to paper account ${r.account.account_number} · equity ${fmtUsd(+r.account.equity)}.`);
-    $("k_secret").value = "";
+    $("k_secret").value = ""; $("k_key").value = ""; keyEditing = false;
+    toast(`Connected to paper account ${r.account.account_number}`);
     refreshStatus();
   } catch (e) { showErr("k_msg", e); }
-};
-$("k_forget").onclick = async () => { await call("/api/keys/forget", {}); $("k_msg").innerHTML = ""; refreshStatus(); };
+});
+$("k_forget").onclick = async () => { await call("/api/keys/forget", {}); keyEditing = false; toast("Saved keys removed"); refreshStatus(); };
 
 /* ---------------- download / upload ---------------- */
 (function initDates() {
@@ -414,8 +678,10 @@ $("k_forget").onclick = async () => { await call("/api/keys/forget", {}); $("k_m
   t.setDate(t.getDate() - 1);
   $("d_start").value = iso(y); $("d_end").value = iso(t);
 })();
-let dlTimer = null;
+let dlTimer = null, dlSeen = null;
 $("d_go").onclick = async () => {
+  $("d_status").innerHTML = "";
+  if (!STATUS.keys) return showErr("d_status", "Connect your Alpaca keys in step 1 first (or upload a CSV below).");
   try {
     await call("/api/download", { symbol: $("d_symbol").value, start: $("d_start").value, end: $("d_end").value, feed: $("d_feed").value });
     refreshStatus();
@@ -425,29 +691,36 @@ function renderDownload() {
   const d = STATUS.download;
   if (!d) return;
   if (d.running) {
-    $("d_status").innerHTML = `<div class="small">Downloading ${esc(d.symbol)}… ${d.bars.toLocaleString()} bars${d.upto ? " (through " + esc(d.upto) + ")" : ""}</div><div class="progress"><div></div></div>`;
-    $("d_go").disabled = true;
+    $("d_go").disabled = true; $("d_go").innerHTML = `<span class="spin"></span>Downloading…`;
+    $("d_status").innerHTML = `<div class="msg info">${esc(d.symbol)}: ${d.bars.toLocaleString()} bars${d.upto ? " · through " + esc(d.upto) : ""}<div class="progress"><div></div></div></div>`;
     clearTimeout(dlTimer); dlTimer = setTimeout(refreshStatus, 1000);
   } else {
-    $("d_go").disabled = false;
+    $("d_go").disabled = false; $("d_go").textContent = "Download";
+    const key = d.file + d.bars + d.error;
+    if (dlSeen === key) return;
+    const first = dlSeen === null; dlSeen = key;
+    if (first) return;   // don't replay an old download's message on page load
     if (d.error) showErr("d_status", d.error);
     else if (d.done) {
-      showOk("d_status", `Saved ${d.bars.toLocaleString()} bars to ${d.file}. It's selected on the Backtest tab.`);
-      if (!d._seen) { d._seen = 1; localStorage.setItem("orb_file", d.file); document.querySelectorAll(".filesel").forEach(s => s.value = d.file); }
+      showOk("d_status", `Saved ${d.bars.toLocaleString()} bars as ${d.file}.`);
+      localStorage.setItem("orb_file", d.file); document.querySelectorAll(".filesel").forEach(s => s.value = d.file);
+      toast("Data ready. Head to Backtest.");
     }
   }
 }
-$("u_go").onclick = async () => {
+$("u_go").onclick = () => {
   const f = $("u_file").files[0];
   if (!f) return showErr("u_msg", "Choose a CSV file first.");
-  $("u_msg").innerHTML = '<div class="muted small">Uploading…</div>';
-  try {
-    const r = await call("/api/upload?name=" + encodeURIComponent(f.name), await f.arrayBuffer(), { raw: true });
-    showOk("u_msg", `Loaded ${r.bars.toLocaleString()} bars as ${r.file}.`);
-    localStorage.setItem("orb_file", r.file);
-    await refreshStatus();
-    document.querySelectorAll(".filesel").forEach(s => s.value = r.file);
-  } catch (e) { showErr("u_msg", e); }
+  return busy($("u_go"), "Uploading…", async () => {
+    try {
+      const r = await call("/api/upload?name=" + encodeURIComponent(f.name), await f.arrayBuffer(), { raw: true });
+      showOk("u_msg", `Loaded ${r.bars.toLocaleString()} bars as ${r.file}.`);
+      localStorage.setItem("orb_file", r.file);
+      await refreshStatus();
+      document.querySelectorAll(".filesel").forEach(s => s.value = r.file);
+      toast("Data ready. Head to Backtest.");
+    } catch (e) { showErr("u_msg", e); }
+  });
 };
 
 /* ---------------- canvas helpers ---------------- */
@@ -474,76 +747,102 @@ function placeTip(tip, box, x, y, html) {
   tip.innerHTML = html; tip.style.display = "block";
   const bw = box.clientWidth, tw = tip.offsetWidth;
   tip.style.left = Math.min(Math.max(0, x + 14), bw - tw) + "px";
-  tip.style.top = Math.max(0, y - tip.offsetHeight - 10) + "px";
+  tip.style.top = Math.max(0, y - tip.offsetHeight - 12) + "px";
 }
 
 /* ---------------- backtest ---------------- */
 let lastBt = null, selTrade = null, dayData = null;
-$("bt_run").onclick = runBacktest;
-async function runBacktest() {
+$("bt_run").onclick = () => {
   showErr("bt_err", null);
   const file = $("bt_file").value;
-  if (!file) return showErr("bt_err", "Add a data file first (Setup & data).");
-  $("bt_busy").textContent = "Running…"; $("bt_run").disabled = true;
-  try {
-    lastBt = await call("/api/backtest", { file, config: readCfg(), start: $("bt_start").value, end: $("bt_end").value });
-    selTrade = null; dayData = null;
-    renderBacktest();
-    refreshStatus();
-  } catch (e) { showErr("bt_err", e); }
-  finally { $("bt_busy").textContent = ""; $("bt_run").disabled = false; }
-}
-function tile(k, v, s = "", c = "") { return `<div class="tile"><div class="k">${k}</div><div class="v ${c}">${v}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`; }
+  if (!file) return showErr("bt_err", "Add a data file first.");
+  return busy($("bt_run"), "Running…", async () => {
+    try {
+      lastBt = await call("/api/backtest", { file, config: readCfg(), start: $("bt_start").value, end: $("bt_end").value });
+      selTrade = null; dayData = null;
+      renderBacktest();
+      if (lastBt.trades.length) selectTrade(0, false);
+      refreshStatus();
+    } catch (e) { showErr("bt_err", e); }
+  });
+};
+function stat(k, v, s = "", c = "") { return `<div class="stat"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="s">${s || "&nbsp;"}</div></div>`; }
+function brow(k, v) { return `<div class="row"><span>${k}</span><b>${v}</b></div>`; }
 function renderBacktest() {
   const r = lastBt, s = r.stats;
-  $("bt_out").classList.remove("hidden");
+  $("bt_out").classList.remove("hidden"); $("bt_placeholder").classList.add("hidden");
+  $("dayCard").classList.toggle("hidden", !s.trades);
+  const period = `${r.days} trading days`;
   if (!s.trades) {
-    $("bt_tiles").innerHTML = tile("Trades", "0", `${r.days} days tested`);
+    $("bt_hero").innerHTML = `<div class="k">Total result</div><div class="v">0R</div><div class="s">No trades in ${period}</div>`;
+    $("bt_stats").innerHTML = stat("Trades", "0") + stat("Win rate", "—") + stat("Avg trade", "—") + stat("Profit factor", "—") + stat("Max drawdown", "—");
   } else {
     const pf = s.profit_factor === null ? "∞" : s.profit_factor.toFixed(2);
-    $("bt_tiles").innerHTML =
-      tile("Total", fmtR(s.total_r), fmtUsd(s.pnl) + ` at ${r.config.qty} sh`, cls(s.total_r)) +
-      tile("Trades", s.trades, `${s.longs} long · ${s.shorts} short`) +
-      tile("Win rate", s.win_rate.toFixed(1) + "%", `avg win ${fmtR(s.avg_win_r)} · loss ${fmtR(s.avg_loss_r)}`) +
-      tile("Avg trade", fmtR(s.avg_r, 3), "expectancy per trade", cls(s.avg_r)) +
-      tile("Profit factor", pf, "gross wins ÷ gross losses") +
-      tile("Max drawdown", "-" + s.max_dd_r.toFixed(2) + "R", "peak to trough");
+    $("bt_hero").innerHTML = `<div class="k">Total result</div><div class="v ${cls(s.total_r)}">${fmtR(s.total_r)}</div>
+      <div class="s"><span class="${cls(s.pnl)}">${fmtUsd(s.pnl)}</span> at ${r.config.qty} share${r.config.qty > 1 ? "s" : ""}<br><span class="faint">${period}</span></div>`;
+    $("bt_stats").innerHTML =
+      stat("Trades", s.trades, `${s.longs} long · ${s.shorts} short`) +
+      stat("Win rate", s.win_rate.toFixed(1) + "%", `avg win ${fmtR(s.avg_win_r)}`) +
+      stat("Avg trade", fmtR(s.avg_r, 2), "per trade", cls(s.avg_r)) +
+      stat("Profit factor", pf, "wins ÷ losses") +
+      stat("Max drawdown", fmtR(-s.max_dd_r), "peak to trough");
   }
-  const notes = [`${r.days} trading days (${r.first} → ${r.last} in file)`];
-  if (s.trades) notes.push("Exits: " + Object.entries(s.exits).map(([k, v]) => `${k} ${v}`).join(", "));
-  if (s.long) notes.push(`Long ${s.long.trades} · ${s.long.win_rate.toFixed(0)}% wins · ${fmtR(s.long.total_r)}`);
-  if (s.short) notes.push(`Short ${s.short.trades} · ${s.short.win_rate.toFixed(0)}% wins · ${fmtR(s.short.total_r)}`);
-  notes.push(`No breakout: ${r.no_signal} days`);
-  Object.entries(r.skipped).forEach(([k, v]) => notes.push(`Skipped (${k}): ${v}`));
-  notes.push("Before commissions" + (r.config.slippage ? `; includes $${r.config.slippage}/share slippage each way` : "; no slippage"));
-  $("bt_notes").textContent = notes.join("  ·  ");
+  const ex = s.exits || {};
+  const side = (g) => g ? `${g.trades} · ${g.win_rate.toFixed(0)}% · <span class="${cls(g.total_r)}">${fmtR(g.total_r, 1)}</span>` : "—";
+  const skippedN = Object.values(r.skipped).reduce((a, b) => a + b, 0);
+  $("bt_breakdown").innerHTML =
+    `<div><div class="k">Exits</div>${brow("Hit target", ex.target || 0)}${brow("Hit stop", ex.stop || 0)}${brow("Closed at end of day", ex.eod || 0)}</div>` +
+    `<div><div class="k">By side</div>${brow("Long", side(s.long))}${brow("Short", side(s.short))}</div>` +
+    `<div><div class="k">Days</div>${brow("Tested", r.days)}${brow("No breakout", r.no_signal)}${brow("Skipped by filters", skippedN)}</div>` +
+    `<div><div class="k">Costs</div>${brow("Slippage", r.config.slippage ? "$" + r.config.slippage + "/sh each way" : "none")}${brow("Commissions", "not included")}</div>`;
+  $("tradeCount").textContent = s.trades ? `${s.trades} total` : "";
   renderTrades();
   drawEquity();
-  drawDay();
 }
-const TCOLS = [["date","Date","l"],["side","Side","l"],["entry_time","In","l"],["entry","Entry"],["stop","Stop"],["target","Target"],["exit_time","Out","l"],["exit","Exit"],["reason","Exit why","l"],["r_multiple","R"],["pnl","P&L"]];
+const REASON = { target: "Target", stop: "Stop", eod: "End of day" };
 function renderTrades() {
   const t = $("tradeTable");
-  t.tHead.innerHTML = "<tr>" + TCOLS.map(c => `<th class="${c[2] || ""}">${c[1]}</th>`).join("") + "</tr>";
-  t.tBodies[0].innerHTML = lastBt.trades.map((tr, i) => `<tr data-i="${i}" class="${i === selTrade ? "sel" : ""}">` + TCOLS.map(([k, , a]) => {
-    let v = tr[k];
-    if (k === "r_multiple") return `<td class="${cls(v)}">${fmtR(v)}</td>`;
-    if (k === "pnl") return `<td class="${cls(v)}">${fmtUsd(v)}</td>`;
-    if (typeof v === "number") v = v.toFixed(2);
-    return `<td class="${a || ""}">${esc(v)}</td>`;
-  }).join("") + "</tr>").join("") || `<tr><td class="l muted" colspan="${TCOLS.length}">No trades with these rules</td></tr>`;
-  t.tBodies[0].querySelectorAll("tr[data-i]").forEach(row => row.onclick = () => selectTrade(+row.dataset.i));
+  t.tHead.innerHTML = `<tr><th class="l">Date</th><th class="l">Side</th><th>Entry</th><th>Exit</th><th class="l">Exit reason</th><th>Result</th><th>P&amp;L</th></tr>`;
+  t.tBodies[0].innerHTML = lastBt.trades.map((tr, i) => `<tr class="click ${i === selTrade ? "sel" : ""}" data-i="${i}">
+      <td class="l">${esc(tr.date)}</td>
+      <td class="l"><span class="tag ${tr.side}">${tr.side === "long" ? "▲ Long" : "▼ Short"}</span></td>
+      <td><span class="sub">${esc(tr.entry_time)}</span>${tr.entry.toFixed(2)}</td>
+      <td><span class="sub">${esc(tr.exit_time)}</span>${tr.exit.toFixed(2)}</td>
+      <td class="l">${REASON[tr.reason] || esc(tr.reason)}</td>
+      <td class="${cls(tr.r_multiple)}">${fmtR(tr.r_multiple)}</td>
+      <td class="${cls(tr.pnl)}">${fmtUsd(tr.pnl)}</td></tr>`).join("")
+    || `<tr><td class="l faint" colspan="7">No trades with these rules.</td></tr>`;
+  t.tBodies[0].querySelectorAll("tr[data-i]").forEach(row => row.onclick = () => selectTrade(+row.dataset.i, true));
 }
-async function selectTrade(i) {
+let dayReq = 0;
+async function selectTrade(i, scroll) {
+  if (!lastBt || i < 0 || i >= lastBt.trades.length) return;
   selTrade = i;
-  renderTrades();
-  const tr = lastBt.trades[i];
+  highlightTrade();
+  const tr = lastBt.trades[i], req = ++dayReq;
   try {
-    dayData = await call(`/api/daybars?file=${encodeURIComponent($("bt_file").value)}&date=${tr.date}`);
-    drawDay();
-    $("dayCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
-  } catch (e) { alert(e.message); }
+    const d = await call(`/api/daybars?file=${encodeURIComponent($("bt_file").value)}&date=${tr.date}`);
+    if (req !== dayReq) return;
+    dayData = d; drawDay();
+    if (scroll) $("dayCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (e) { toast(e.message); }
 }
+function highlightTrade() {
+  $("tradeTable").tBodies[0].querySelectorAll("tr[data-i]").forEach(r => r.classList.toggle("sel", +r.dataset.i === selTrade));
+  const row = $("tradeTable").querySelector(`tr[data-i="${selTrade}"]`);
+  if (row) {
+    const wrap = row.closest(".tablewrap"), wr = wrap.getBoundingClientRect(), rr = row.getBoundingClientRect();
+    if (rr.top < wr.top + 40 || rr.bottom > wr.bottom) wrap.scrollTop += (rr.top - wr.top) - wrap.clientHeight / 2;
+  }
+  $("prevTrade").disabled = selTrade <= 0; $("nextTrade").disabled = selTrade >= lastBt.trades.length - 1;
+}
+$("prevTrade").onclick = () => selectTrade(selTrade - 1, false);
+$("nextTrade").onclick = () => selectTrade(selTrade + 1, false);
+document.addEventListener("keydown", (e) => {
+  if (curTab !== "backtest" || !lastBt || selTrade == null || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); selectTrade(selTrade + 1, false); }
+  if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); selectTrade(selTrade - 1, false); }
+});
 $("bt_csv").onclick = () => {
   if (!lastBt || !lastBt.trades.length) return;
   const keys = Object.keys(lastBt.trades[0]);
@@ -554,66 +853,69 @@ $("bt_csv").onclick = () => {
 };
 
 /* equity curve: one series, cumulative R by trade number */
-let eqGeom = null;
+let eqGeom = null, eqHover = null;
 function drawEquity() {
   const cv = $("eqChart");
   if (!lastBt || !cv.clientWidth) return;
   const { ctx, w, h } = setupCanvas(cv);
   const tr = lastBt.trades;
   const pts = [0]; tr.forEach(t => pts.push(pts[pts.length - 1] + t.r_multiple));
-  const pad = { l: 52, r: 16, t: 12, b: 26 };
+  const pad = { l: 48, r: 8, t: 8, b: 24 };
   const lo = Math.min(0, ...pts), hi = Math.max(0, ...pts);
-  const { ticks } = niceTicks(lo, hi);
+  const { ticks } = niceTicks(lo, hi, 4);
   const ymin = Math.min(lo, ticks[0]), ymax = Math.max(hi, ticks[ticks.length - 1]);
   const X = (i) => pad.l + (w - pad.l - pad.r) * (pts.length > 1 ? i / (pts.length - 1) : 0);
   const Y = (v) => pad.t + (h - pad.t - pad.b) * (1 - (v - ymin) / (ymax - ymin || 1));
-  ctx.strokeStyle = css("--grid"); ctx.fillStyle = css("--text-secondary"); ctx.lineWidth = 1;
+  ctx.fillStyle = css("--text-tertiary"); ctx.lineWidth = 1;
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
   ticks.forEach(v => {
-    ctx.beginPath(); ctx.moveTo(pad.l, Math.round(Y(v)) + .5); ctx.lineTo(w - pad.r, Math.round(Y(v)) + .5);
-    ctx.strokeStyle = v === 0 ? "#555" : css("--grid"); ctx.stroke();
+    ctx.strokeStyle = v === 0 ? css("--border-strong") : css("--grid");
+    ctx.beginPath(); ctx.moveTo(pad.l, Math.round(Y(v)) + .5); ctx.lineTo(w - pad.r, Math.round(Y(v)) + .5); ctx.stroke();
     ctx.fillText((v > 0 ? "+" : "") + v + "R", pad.l - 8, Y(v));
   });
-  // x labels: a few trade dates
   ctx.textAlign = "center"; ctx.textBaseline = "top";
-  const nLab = Math.min(6, tr.length);
+  const nLab = Math.min(5, tr.length);
   for (let k = 0; k < nLab; k++) {
     const i = Math.round((tr.length - 1) * (nLab === 1 ? 0 : k / (nLab - 1)));
-    ctx.fillText(tr[i].date, Math.min(Math.max(X(i + 1), pad.l + 30), w - pad.r - 30), h - pad.b + 8);
+    ctx.fillText(tr[i].date, Math.min(Math.max(X(i + 1), pad.l + 32), w - pad.r - 32), h - pad.b + 8);
   }
   if (!tr.length) return;
+  const grad = ctx.createLinearGradient(0, pad.t, 0, h - pad.b);
+  grad.addColorStop(0, "rgba(51,140,237,.18)"); grad.addColorStop(1, "rgba(51,140,237,0)");
+  ctx.beginPath(); pts.forEach((v, i) => i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)));
+  ctx.lineTo(X(pts.length - 1), Y(0)); ctx.lineTo(X(0), Y(0)); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
   ctx.strokeStyle = css("--series-1"); ctx.lineWidth = 2; ctx.lineJoin = "round";
   ctx.beginPath(); pts.forEach((v, i) => i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v))); ctx.stroke();
   eqGeom = { X, Y, pts, pad, w, h };
+  const mark = (i, r, fill) => { ctx.fillStyle = fill; ctx.strokeStyle = css("--surface-1"); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(i), Y(pts[i]), r, 0, 7); ctx.fill(); ctx.stroke(); };
+  if (selTrade != null) mark(selTrade + 1, 4.5, "#fff");
   if (eqHover != null) {
-    const i = eqHover;
-    ctx.strokeStyle = "#666"; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(X(i) + .5, pad.t); ctx.lineTo(X(i) + .5, h - pad.b); ctx.stroke();
-    ctx.fillStyle = css("--series-1"); ctx.strokeStyle = css("--surface-1"); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(X(i), Y(pts[i]), 4.5, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = css("--border-strong"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(X(eqHover) + .5, pad.t); ctx.lineTo(X(eqHover) + .5, h - pad.b); ctx.stroke();
+    mark(eqHover, 5, css("--series-1"));
   }
 }
-let eqHover = null;
 $("eqChart").addEventListener("mousemove", (ev) => {
   if (!eqGeom || !lastBt.trades.length) return;
   const rect = ev.target.getBoundingClientRect(), x = ev.clientX - rect.left;
   const n = eqGeom.pts.length - 1;
   const i = Math.max(1, Math.min(n, Math.round((x - eqGeom.pad.l) / (eqGeom.w - eqGeom.pad.l - eqGeom.pad.r) * n)));
-  eqHover = i; drawEquity();
+  eqHover = i; drawEquity(); ev.target.style.cursor = "pointer";
   const t = lastBt.trades[i - 1];
   placeTip($("eqTip"), ev.target.parentElement, eqGeom.X(i), eqGeom.Y(eqGeom.pts[i]),
-    `<b>Trade ${i}</b> · ${esc(t.date)} · ${esc(t.side)}<br>This trade <span class="${cls(t.r_multiple)}">${fmtR(t.r_multiple)}</span> (${esc(t.reason)})<br>Cumulative <b>${fmtR(eqGeom.pts[i])}</b><br><span class="muted">click to see the chart</span>`);
+    `<b>Trade ${i}</b> <span class="faint">· ${esc(t.date)} · ${esc(t.side)}</span><br>Result <span class="${cls(t.r_multiple)}">${fmtR(t.r_multiple)}</span> <span class="faint">(${REASON[t.reason] || t.reason})</span><br>Running total <b>${fmtR(eqGeom.pts[i])}</b>`);
 });
 $("eqChart").addEventListener("mouseleave", () => { eqHover = null; $("eqTip").style.display = "none"; drawEquity(); });
-$("eqChart").addEventListener("click", () => { if (eqHover) selectTrade(eqHover - 1); });
+$("eqChart").addEventListener("click", () => { if (eqHover) selectTrade(eqHover - 1, true); });
 
 /* candlestick chart, shared by the trade view and the live view */
 function minuteOf(hhmm) { const [a, b] = hhmm.split(":"); return +a * 60 + +b; }
+function hhmmOf(m) { return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
 function drawCandles(cv, bars, ov, hoverIdx) {
   const { ctx, w, h } = setupCanvas(cv);
-  const pad = { l: 58, r: 14, t: 12, b: 26 };
+  const pad = { l: 56, r: 8, t: 8, b: 24 };
   if (!bars.length) {
-    ctx.fillStyle = css("--text-secondary"); ctx.textAlign = "center";
+    ctx.fillStyle = css("--text-tertiary"); ctx.textAlign = "center"; ctx.font = "13px " + css("--font");
     ctx.fillText(ov.empty || "No bars", w / 2, h / 2);
     return null;
   }
@@ -626,27 +928,22 @@ function drawCandles(cv, bars, ov, hoverIdx) {
   const cw = (w - pad.l - pad.r) / (m1 - m0);
   const X = (hhmm) => pad.l + (minuteOf(hhmm) - m0 + 0.5) * cw;
   const Y = (v) => pad.t + (h - pad.t - pad.b) * (1 - (v - lo) / (hi - lo));
-  // grid + y labels
-  const { ticks, step } = niceTicks(lo, hi, 6);
-  const dec = step < 0.1 ? 2 : step < 1 ? 2 : 1;
+  const { ticks } = niceTicks(lo, hi, 5);
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
   ticks.forEach(v => {
     ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(pad.l, Math.round(Y(v)) + .5); ctx.lineTo(w - pad.r, Math.round(Y(v)) + .5); ctx.stroke();
-    ctx.fillStyle = css("--text-secondary"); ctx.fillText(v.toFixed(dec), pad.l - 8, Y(v));
+    ctx.fillStyle = css("--text-tertiary"); ctx.fillText(v.toFixed(2), pad.l - 8, Y(v));
   });
-  // x labels every 30 min
   ctx.textAlign = "center"; ctx.textBaseline = "top";
-  for (let m = Math.ceil(m0 / 30) * 30; m < m1; m += 30) {
-    const lab = String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
-    ctx.fillStyle = css("--text-secondary"); ctx.fillText(lab, X(lab), h - pad.b + 8);
+  const every = (m1 - m0) > 240 ? 60 : 30;
+  for (let m = Math.ceil(m0 / every) * every; m < m1; m += every) {
+    ctx.fillStyle = css("--text-tertiary"); ctx.fillText(hhmmOf(m), X(hhmmOf(m)), h - pad.b + 8);
   }
-  // opening range box
   if (ov.range && ov.range.hi != null) {
     const x0 = X(ov.range.from) - cw / 2, x1 = ov.range.to ? X(ov.range.to) - cw / 2 : w - pad.r;
     ctx.fillStyle = css("--range"); ctx.fillRect(x0, Y(ov.range.hi), x1 - x0, Y(ov.range.lo) - Y(ov.range.hi));
   }
-  // horizontal levels
   (ov.levels || []).forEach(l => {
     if (l.v == null) return;
     const x0 = l.from ? X(l.from) - cw / 2 : pad.l, x1 = l.to ? X(l.to) + cw / 2 : w - pad.r;
@@ -654,7 +951,6 @@ function drawCandles(cv, bars, ov, hoverIdx) {
     ctx.beginPath(); ctx.moveTo(x0, Math.round(Y(l.v)) + .5); ctx.lineTo(x1, Math.round(Y(l.v)) + .5); ctx.stroke();
     ctx.setLineDash([]);
   });
-  // candles
   const bw = Math.max(1, Math.min(9, cw * 0.7));
   bars.forEach((b, i) => {
     const x = X(b[0]), up = b[4] >= b[1];
@@ -663,16 +959,15 @@ function drawCandles(cv, bars, ov, hoverIdx) {
     ctx.beginPath(); ctx.moveTo(Math.round(x) + .5, Y(b[2])); ctx.lineTo(Math.round(x) + .5, Y(b[3])); ctx.stroke();
     const y0 = Y(Math.max(b[1], b[4])), y1 = Y(Math.min(b[1], b[4]));
     ctx.fillRect(x - bw / 2, y0, bw, Math.max(1, y1 - y0));
-    if (i === hoverIdx) { ctx.strokeStyle = "#ddd"; ctx.strokeRect(x - bw / 2 - 1.5, Y(b[2]) - 1.5, bw + 3, Y(b[3]) - Y(b[2]) + 3); }
+    if (i === hoverIdx) { ctx.strokeStyle = "#e8eaed"; ctx.strokeRect(x - bw / 2 - 1.5, Y(b[2]) - 1.5, bw + 3, Y(b[3]) - Y(b[2]) + 3); }
   });
-  // markers (entry/exit/signals)
   (ov.marks || []).forEach(mk => {
     const x = X(mk.t), y = Y(mk.v);
     ctx.fillStyle = mk.color; ctx.strokeStyle = css("--surface-1"); ctx.lineWidth = 2;
     ctx.beginPath();
-    if (mk.shape === "up") { ctx.moveTo(x, y - 7); ctx.lineTo(x - 6, y + 4); ctx.lineTo(x + 6, y + 4); }
-    else if (mk.shape === "down") { ctx.moveTo(x, y + 7); ctx.lineTo(x - 6, y - 4); ctx.lineTo(x + 6, y - 4); }
-    else { ctx.arc(x, y, 5, 0, 7); }
+    if (mk.shape === "up") { ctx.moveTo(x, y - 8); ctx.lineTo(x - 7, y + 5); ctx.lineTo(x + 7, y + 5); }
+    else if (mk.shape === "down") { ctx.moveTo(x, y + 8); ctx.lineTo(x - 7, y - 5); ctx.lineTo(x + 7, y - 5); }
+    else { ctx.arc(x, y, 5.5, 0, 7); }
     ctx.closePath(); ctx.stroke(); ctx.fill();
   });
   return { X, Y, cw, m0, pad, bars, w };
@@ -688,105 +983,127 @@ function hoverCandles(cv, tipEl, geomGetter, redraw) {
     const b = g.bars[best];
     redraw(best);
     placeTip(tipEl, cv.parentElement, g.X(b[0]), g.Y(b[2]),
-      `<b>${esc(b[0])}</b> ET<br>O ${b[1].toFixed(2)} &nbsp;H ${b[2].toFixed(2)}<br>L ${b[3].toFixed(2)} &nbsp;C <span class="${b[4] >= b[1] ? "pos" : "neg"}">${b[4].toFixed(2)}</span>`);
+      `<b>${esc(b[0])}</b> <span class="faint">ET</span><br><span class="faint">O</span> ${b[1].toFixed(2)} &nbsp;<span class="faint">H</span> ${b[2].toFixed(2)}<br><span class="faint">L</span> ${b[3].toFixed(2)} &nbsp;<span class="faint">C</span> <span class="${b[4] >= b[1] ? "pos" : "neg"}">${b[4].toFixed(2)}</span>`);
   });
   cv.addEventListener("mouseleave", () => { tipEl.style.display = "none"; redraw(null); });
 }
-const legendHTML = (items) => items.map(([c, t, dash]) => `<span><i style="background:${dash ? `repeating-linear-gradient(90deg,${c} 0 4px,transparent 4px 7px)` : c}"></i>${esc(t)}</span>`).join("");
+const lg = (c, t, dash) => `<span><i style="background:${dash ? `repeating-linear-gradient(90deg,${c} 0 4px,transparent 4px 7px)` : c}"></i>${esc(t)}</span>`;
+const lgMark = (sym, color, t) => `<span><b style="color:${color};font-size:11px">${sym}</b>${esc(t)}</span>`;
 
 let dayGeom = null, dayHover = null;
-function rangeEnd(cfg) { const m = minuteOf(cfg.session_open) + +cfg.range_minutes; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
+function rangeEnd(cfg) { return hhmmOf(minuteOf(cfg.session_open) + +cfg.range_minutes); }
 function drawDay() {
   const cv = $("dayChart");
-  if (!dayData || selTrade == null) { $("dayHint").classList.remove("hidden"); cv.classList.add("hidden"); $("dayLegend").innerHTML = ""; return; }
-  $("dayHint").classList.add("hidden"); cv.classList.remove("hidden");
-  if (!cv.clientWidth) return;
+  if (!dayData || selTrade == null || !lastBt || !cv.clientWidth) return;
   const t = lastBt.trades[selTrade], cfg = lastBt.config;
-  $("dayTitle").innerHTML = `${esc(t.date)} · ${esc(t.side)} · <span class="${cls(t.r_multiple)}">${fmtR(t.r_multiple)}</span> <span class="muted small" style="font-weight:400">(${esc(t.reason)})</span>`;
+  $("dayTitle").innerHTML = `${esc(t.date)} <span class="tag ${t.side}" style="margin:0 8px">${t.side === "long" ? "▲ Long" : "▼ Short"}</span><span class="${cls(t.r_multiple)}">${fmtR(t.r_multiple)}</span><span class="sub">${REASON[t.reason] || ""} · trade ${selTrade + 1} of ${lastBt.trades.length}</span>`;
   const bars = dayData.bars.filter(b => b[0] >= cfg.session_open && b[0] <= "16:00");
-  const long = t.side === "long";
   dayGeom = drawCandles(cv, bars, {
     from: cfg.session_open,
     range: { hi: t.range_hi, lo: t.range_lo, from: cfg.session_open, to: rangeEnd(cfg) },
     levels: [
-      { v: t.range_hi, color: "#6b8fb8", dash: [2, 3] },
-      { v: t.range_lo, color: "#6b8fb8", dash: [2, 3] },
+      { v: t.range_hi, color: css("--level"), dash: [2, 3] },
+      { v: t.range_lo, color: css("--level"), dash: [2, 3] },
       { v: t.stop, color: css("--down"), from: t.entry_time, to: t.exit_time, dash: [6, 4] },
       { v: t.target, color: css("--up"), from: t.entry_time, to: t.exit_time, dash: [6, 4] },
     ],
     marks: [
-      { t: t.entry_time, v: t.entry, color: "#fff", shape: long ? "up" : "down" },
+      { t: t.entry_time, v: t.entry, color: "#fff", shape: t.side === "long" ? "up" : "down" },
       { t: t.exit_time, v: t.exit, color: css("--warn"), shape: "dot" },
     ],
   }, dayHover);
-  $("dayLegend").innerHTML = legendHTML([["#6b8fb8", "Opening range", 1], [css("--down"), "Stop", 1], [css("--up"), "Target", 1]]) +
-    `<span>▲▼ entry ${t.entry.toFixed(2)} at ${esc(t.entry_time)}</span><span><i style="background:${css("--warn")};height:8px;width:8px;border-radius:50%;vertical-align:0"></i>exit ${t.exit.toFixed(2)} at ${esc(t.exit_time)}</span>`;
+  $("dayLegend").innerHTML = lg(css("--level"), `Opening range ${t.range_lo.toFixed(2)}–${t.range_hi.toFixed(2)}`, 1)
+    + lg(css("--down"), `Stop ${t.stop.toFixed(2)}`, 1) + lg(css("--up"), `Target ${t.target.toFixed(2)}`, 1)
+    + lgMark(t.side === "long" ? "▲" : "▼", "#fff", `Entry ${t.entry.toFixed(2)} at ${t.entry_time}`)
+    + lgMark("●", css("--warn"), `Exit ${t.exit.toFixed(2)} at ${t.exit_time}`);
+  drawEquity();
 }
 hoverCandles($("dayChart"), $("dayTip"), () => dayGeom, (i) => { if (i !== dayHover) { dayHover = i; drawDay(); } });
 
 /* ---------------- compare ---------------- */
-let cmp = null, cmpSort = { k: "total_r", dir: -1 };
+let cmp = null, cmpSort = { k: "total_r", dir: -1 }, cmpUsed = null;
 const list = (s, num) => s.split(",").map(x => x.trim()).filter(Boolean).map(x => num ? +x : x);
 function grid() {
-  const stops = []; if ($("g_stop_range").checked) stops.push("range"); if ($("g_stop_mid").checked) stops.push("mid");
+  const stops = []; if ($("g_stop_range").classList.contains("on")) stops.push("range"); if ($("g_stop_mid").classList.contains("on")) stops.push("mid");
   return { reward_risk: list($("g_rr").value, 1), stop_mode: stops, confirm_minutes: list($("g_confirm").value, 1),
            range_minutes: list($("g_range").value, 1), entry_cutoff: list($("g_cutoff").value) };
 }
-function countGrid() { return Object.values(grid()).reduce((n, a) => n * Math.max(1, a.length), 1); }
-["g_rr", "g_confirm", "g_range", "g_cutoff", "g_stop_range", "g_stop_mid"].forEach(id => $(id).addEventListener("input", () => $("cp_count").textContent = countGrid() + " combinations"));
-$("cp_count").textContent = countGrid() + " combinations";
-$("cp_run").onclick = async () => {
+function countGrid() { const n = Object.values(grid()).reduce((n, a) => n * Math.max(1, a.length), 1); $("cp_count").textContent = `${n} combination${n === 1 ? "" : "s"}`; return n; }
+["g_rr", "g_confirm", "g_range", "g_cutoff"].forEach(id => $(id).addEventListener("input", countGrid));
+["g_stop_range", "g_stop_mid"].forEach(id => $(id).onclick = () => {
+  const other = $(id === "g_stop_range" ? "g_stop_mid" : "g_stop_range");
+  if ($(id).classList.contains("on") && !other.classList.contains("on")) return; // keep at least one
+  $(id).classList.toggle("on"); countGrid();
+});
+countGrid();
+$("cp_run").onclick = () => {
   showErr("cp_err", null);
   const file = $("cp_file").value;
-  if (!file) return showErr("cp_err", "Add a data file first (Setup & data).");
+  if (!file) return showErr("cp_err", "Add a data file first.");
   const g = grid();
   if (g.reward_risk.some(isNaN) || g.confirm_minutes.some(isNaN) || g.range_minutes.some(isNaN)) return showErr("cp_err", "Use numbers separated by commas.");
-  $("cp_busy").textContent = "Running… (a big grid on years of data can take a minute)"; $("cp_run").disabled = true;
-  try {
-    cmp = await call("/api/sweep", { file, config: readCfg(), grid: g, start: $("cp_start").value, end: $("cp_end").value });
-    renderCmp();
-  } catch (e) { showErr("cp_err", e); }
-  finally { $("cp_busy").textContent = ""; $("cp_run").disabled = false; }
+  return busy($("cp_run"), `Testing ${countGrid()} combinations…`, async () => {
+    try {
+      cmp = await call("/api/sweep", { file, config: readCfg(), grid: g, start: $("cp_start").value, end: $("cp_end").value });
+      cmpUsed = null; renderCmp();
+    } catch (e) { showErr("cp_err", e); }
+  });
 };
-const PNAMES = { reward_risk: "Target R", stop_mode: "Stop", confirm_minutes: "Confirm", range_minutes: "Range", entry_cutoff: "Cutoff" };
-const SCOLS = [["trades", "Trades"], ["win_rate", "Win %"], ["avg_r", "Avg R"], ["total_r", "Total R"], ["profit_factor", "PF"], ["max_dd_r", "Max DD"]];
+const PNAMES = { reward_risk: "Target", stop_mode: "Stop", confirm_minutes: "Confirm", range_minutes: "Range", entry_cutoff: "Last entry" };
+const PFMT = { reward_risk: v => v + "×", stop_mode: v => v === "mid" ? "Midpoint" : "Other side", confirm_minutes: v => v + " min", range_minutes: v => v + " min", entry_cutoff: v => v };
+const SCOLS = [["total_r", "Total"], ["trades", "Trades"], ["win_rate", "Win rate"], ["avg_r", "Avg trade"], ["profit_factor", "Profit factor"], ["max_dd_r", "Max drawdown"]];
 function renderCmp() {
   $("cp_out").classList.remove("hidden");
   const t = $("cmpTable");
-  const head = cmp.keys.map(k => [k, PNAMES[k], "p"]).concat(SCOLS.map(c => [c[0], c[1], "s"]));
-  t.tHead.innerHTML = "<tr>" + head.map(([k, n]) => `<th class="sortable ${cmp.keys.includes(k) ? "l" : ""}" data-k="${k}">${n}${cmpSort.k === k ? (cmpSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + "</tr>";
+  $("cp_sub").textContent = `${cmp.rows.length} combinations`;
+  const head = cmp.keys.map(k => [k, PNAMES[k], "l"]).concat(SCOLS.map(c => [c[0], c[1], ""]));
+  t.tHead.innerHTML = "<tr>" + head.map(([k, n, a]) => `<th class="sortable ${a} ${cmpSort.k === k ? "sorted" : ""}" data-k="${k}">${n}${cmpSort.k === k ? (cmpSort.dir > 0 ? " ↑" : " ↓") : ""}</th>`).join("") + "<th></th></tr>";
   const val = (r, k) => cmp.keys.includes(k) ? r.params[k] : (k === "profit_factor" && r.stats.trades && r.stats.profit_factor === null ? Infinity : (r.stats[k] ?? -Infinity));
   const rows = cmp.rows.slice().sort((a, b) => { const x = val(a, cmpSort.k), y = val(b, cmpSort.k); return (x > y ? 1 : x < y ? -1 : 0) * cmpSort.dir; });
+  const maxAbs = Math.max(1e-9, ...cmp.rows.map(r => Math.abs(r.stats.total_r || 0)));
+  const bestI = cmp.rows.reduce((b, r, i) => (r.stats.total_r ?? -Infinity) > (cmp.rows[b].stats.total_r ?? -Infinity) ? i : b, 0);
   t.tBodies[0].innerHTML = rows.map(r => {
     const s = r.stats, i = cmp.rows.indexOf(r);
-    const cells = cmp.keys.map(k => `<td class="l">${esc(k === "stop_mode" ? (r.params[k] === "mid" ? "midpoint" : "range") : r.params[k])}</td>`);
-    if (!s.trades) return `<tr data-i="${i}">${cells.join("")}<td>0</td><td colspan="5" class="muted">no trades</td></tr>`;
-    return `<tr data-i="${i}">${cells.join("")}<td>${s.trades}</td><td>${s.win_rate.toFixed(1)}</td><td class="${cls(s.avg_r)}">${fmtR(s.avg_r, 3)}</td><td class="${cls(s.total_r)}">${fmtR(s.total_r)}</td><td>${s.profit_factor === null ? "∞" : s.profit_factor.toFixed(2)}</td><td>-${s.max_dd_r.toFixed(2)}R</td></tr>`;
+    const cells = cmp.keys.map((k, j) => `<td class="l">${esc(PFMT[k](r.params[k]))}${j === 0 && i === bestI && s.trades ? '<span class="tag best">Best</span>' : ""}</td>`).join("");
+    const use = `<td><button class="btn sm use" data-use="${i}">Use</button></td>`;
+    if (!s.trades) return `<tr data-i="${i}">${cells}<td class="faint">—</td><td>0</td><td colspan="4" class="faint" style="text-align:left">no trades</td>${use}</tr>`;
+    const wpct = Math.abs(s.total_r) / maxAbs * 100;
+    return `<tr data-i="${i}" class="${i === cmpUsed ? "sel" : ""}">${cells}
+      <td><span class="bar"><i style="width:${wpct}%;background:${s.total_r >= 0 ? "var(--up)" : "var(--down)"}"></i><span class="${cls(s.total_r)}">${fmtR(s.total_r, 1)}</span></span></td>
+      <td>${s.trades}</td><td>${s.win_rate.toFixed(1)}%</td><td class="${cls(s.avg_r)}">${fmtR(s.avg_r)}</td>
+      <td>${s.profit_factor === null ? "∞" : s.profit_factor.toFixed(2)}</td><td>${fmtR(-s.max_dd_r)}</td>${use}</tr>`;
   }).join("");
-  t.tHead.querySelectorAll("th").forEach(th => th.onclick = () => { cmpSort = { k: th.dataset.k, dir: cmpSort.k === th.dataset.k ? -cmpSort.dir : -1 }; renderCmp(); });
-  t.tBodies[0].querySelectorAll("tr").forEach(tr => tr.onclick = () => {
-    const p = cmp.rows[+tr.dataset.i].params;
-    writeCfg(p); localStorage.setItem("orb_cfg", JSON.stringify(readCfg()));
-    t.tBodies[0].querySelectorAll("tr").forEach(x => x.classList.remove("sel")); tr.classList.add("sel");
+  t.tHead.querySelectorAll("th.sortable").forEach(th => th.onclick = () => {
+    const k = th.dataset.k, isParam = cmp.keys.includes(k);
+    cmpSort = { k, dir: cmpSort.k === k ? -cmpSort.dir : (isParam || k === "max_dd_r" ? 1 : -1) };
+    renderCmp();
+  });
+  t.tBodies[0].querySelectorAll("[data-use]").forEach(b => b.onclick = () => {
+    const i = +b.dataset.use, p = cmp.rows[i].params;
+    writeCfg(Object.assign(readCfg(), p)); cfgChanged(true); cmpUsed = i; renderCmp();
+    toast("Loaded into the rules: " + Object.entries(p).map(([k, v]) => `${PNAMES[k]} ${PFMT[k](v)}`).join(", "));
   });
 }
 
 /* ---------------- paper ---------------- */
-let ppMode = "dry", logNext = 0, paper = null, ppTimer = null;
+let ppMode = "dry", logNext = 0, paper = null, ppTimer = null, logEmpty = true;
 document.querySelectorAll("#modeSeg button").forEach(b => b.onclick = () => {
   ppMode = b.dataset.v;
   document.querySelectorAll("#modeSeg button").forEach(x => x.classList.toggle("on", x === b));
 });
-$("pp_start").onclick = async () => {
+$("pp_toggle").onclick = async () => {
   showErr("pp_err", null);
-  if (ppMode === "orders" && !confirm("Start placing PAPER orders (fake money) on your Alpaca paper account when the rules signal?")) return;
-  try { await call("/api/paper/start", { config: readCfg(), dry_run: ppMode === "dry", feed: $("pp_feed").value }); pollPaper(); refreshStatus(); }
+  if (paper && paper.running) {
+    await busy($("pp_toggle"), "Stopping…", async () => { await call("/api/paper/stop", {}); await new Promise(r => setTimeout(r, 500)); });
+    pollPaper(); refreshStatus(); return;
+  }
+  if (ppMode === "orders" && !confirm("Place PAPER orders (fake money) on your Alpaca paper account when the rules signal?")) return;
+  try { await call("/api/paper/start", { config: readCfg(), dry_run: ppMode === "dry", feed: $("pp_feed").value }); toast("Paper trader started"); pollPaper(); refreshStatus(); }
   catch (e) { showErr("pp_err", e); }
 };
-$("pp_stop").onclick = async () => { await call("/api/paper/stop", {}); setTimeout(pollPaper, 400); setTimeout(refreshStatus, 600); };
 $("pp_flat").onclick = async () => {
-  if (!confirm("Cancel open orders for this symbol and close its paper position now?")) return;
-  try { await call("/api/paper/flatten", {}); pollPaper(); } catch (e) { showErr("pp_err", e); }
+  if (!confirm("Cancel open orders for this symbol and close the paper position now?")) return;
+  try { await busy($("pp_flat"), "Closing…", () => call("/api/paper/flatten", {})); toast("Close order sent"); pollPaper(); } catch (e) { showErr("pp_err", e); }
 };
 async function pollPaper() {
   clearTimeout(ppTimer);
@@ -795,40 +1112,50 @@ async function pollPaper() {
     paper = r.trader;
     if (r.log.length) {
       const box = $("pp_log"), atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+      if (logEmpty) { box.textContent = ""; logEmpty = false; }
       box.textContent += (box.textContent ? "\n" : "") + r.log.join("\n");
       if (atBottom) box.scrollTop = box.scrollHeight;
     }
     logNext = r.next;
     renderPaper();
   } catch (e) {}
-  if (!$("tab-paper").classList.contains("hidden") || (paper && paper.running)) ppTimer = setTimeout(pollPaper, 3000);
+  if (curTab === "paper" || (paper && paper.running)) ppTimer = setTimeout(pollPaper, 3000);
 }
 function kv(rows) { return rows.map(([k, v]) => `<div>${esc(k)}</div><div>${v}</div>`).join(""); }
+const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+const NO_SIGNALS = `<tr><td class="l faint" colspan="6">No signals yet today.</td></tr>`;
 function renderPaper() {
   const p = paper, running = !!(p && p.running);
-  $("pp_start").disabled = running; $("pp_stop").disabled = !running; $("pp_flat").disabled = !p;
-  document.querySelectorAll("#modeSeg button, #pp_feed").forEach(b => b.disabled = running);
-  if (!p) return;
+  const tg = $("pp_toggle");
+  if (!tg.disabled) { tg.textContent = running ? "Stop" : "Start"; tg.className = "btn lg " + (running ? "stop" : "primary"); }
+  $("pp_opts").classList.toggle("hidden", running);
+  $("pp_led").className = "led " + (running ? "live" : "");
+  $("pp_state").textContent = p ? cap(running ? p.status : (p.error && !p.account ? "Couldn't connect" : "Stopped")) : "Not running";
+  if (!p) { $("sigTable").tBodies[0].innerHTML = NO_SIGNALS; return drawLive(); }
   const c = p.config;
-  $("pp_status").innerHTML = kv([
-    ["State", `${running ? '<span class="pos">●</span> ' : ""}${esc(p.status)}`],
-    ["Mode", p.dry_run ? "Signals only (dry run)" : "<b>Placing paper orders</b>"],
-    ["Rules", esc(`${c.symbol} · ${c.range_minutes}m range · ${c.confirm_minutes}m confirm · stop ${c.stop_mode} · ${c.reward_risk}R · cutoff ${c.entry_cutoff}${c.long_only ? " · long only" : ""}`)],
-    ["Opening range", p.range_hi != null ? `${p.range_lo.toFixed(2)} – ${p.range_hi.toFixed(2)}` : "—"],
-    ["Flat by", esc(p.flatten_at || c.flatten_time) + " ET"],
-    ["Last check", esc(p.last_check || "—") + " ET"],
-  ].concat(p.error ? [["Last error", `<span class="neg">${esc(p.error)}</span>`]] : []));
+  $("pp_meta").innerHTML = (p.dry_run ? "Signals only, no orders" : "<b style='color:var(--text-primary)'>Placing paper orders</b>")
+    + ` · ${esc(c.symbol)} · ${c.range_minutes}m range · ${c.confirm_minutes}m confirm · stop ${c.stop_mode === "mid" ? "midpoint" : "other side"} · ${c.reward_risk}× target${c.long_only ? " · long only" : ""}`;
   const a = p.account, pos = p.position;
-  const rows = a ? [["Account", esc(a.account_number)], ["Equity", fmtUsd(+a.equity)],
-    ["Today", (() => { const d = +a.equity - +a.last_equity; return `<span class="${cls(d)}">${fmtUsd(d)}</span>`; })()],
-    ["Buying power", fmtUsd(+a.buying_power)]] : [["Account", "—"]];
-  if (pos) rows.push(["Position", `${esc(pos.side)} ${esc(pos.qty)} ${esc(c.symbol)} @ ${(+pos.avg_entry_price).toFixed(2)}`],
-    ["Now", (+pos.current_price).toFixed(2)], ["Open P&L", `<span class="${cls(+pos.unrealized_pl)}">${fmtUsd(+pos.unrealized_pl)}</span>`]);
-  else rows.push(["Position", `no ${esc(c.symbol)} position`]);
-  $("pp_acct").innerHTML = kv(rows);
-  $("pp_chartTitle").textContent = `Today · ${c.symbol}${p.day ? " · " + p.day : ""}`;
-  $("sigTable").tBodies[0].innerHTML = p.signals.length ? p.signals.map(s => `<tr style="cursor:default"><td class="l">${esc(s.time)}</td><td class="l">${esc(s.side)}</td><td>${s.trigger.toFixed(2)}</td><td>${s.stop != null ? s.stop.toFixed(2) : "—"}</td><td>${s.target != null ? s.target.toFixed(2) : "—"}</td><td class="l">${esc(s.action)}</td></tr>`).join("")
-    : `<tr style="cursor:default"><td class="l muted" colspan="6">None yet</td></tr>`;
+  $("pp_acctno").textContent = a ? a.account_number : "";
+  $("pp_equity").textContent = a ? fmtUsd(+a.equity) : "—";
+  if (a) { const d = +a.equity - +a.last_equity; $("pp_today").innerHTML = `<span class="${cls(d)}">${fmtUsd(d)}</span> today`; }
+  $("pp_acct").innerHTML = a ? kv([["Cash", fmtUsd(+a.cash)], ["Buying power", fmtUsd(+a.buying_power)]]) : "";
+  if (pos) {
+    const pl = +pos.unrealized_pl;
+    $("pp_pos").innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="tag ${pos.side}">${pos.side === "long" ? "▲ Long" : "▼ Short"}</span><b style="color:var(--text-primary);font-size:15px">${esc(Math.abs(pos.qty))} ${esc(c.symbol)}</b></div>`
+      + `<div class="kv">${kv([["Entry", (+pos.avg_entry_price).toFixed(2)], ["Now", (+pos.current_price).toFixed(2)], ["Open P&L", `<span class="${cls(pl)}">${fmtUsd(pl)}</span>`]])}</div>`;
+  } else $("pp_pos").innerHTML = `No open ${esc(c.symbol)} position.`;
+  $("pp_flat").classList.toggle("hidden", !pos);
+  $("pp_session").innerHTML = kv([
+    ["Day", esc(p.day || "—")],
+    ["Opening range", p.range_hi != null ? `${p.range_lo.toFixed(2)} – ${p.range_hi.toFixed(2)}` : "—"],
+    ["Last entry", esc(c.entry_cutoff) + " ET"],
+    ["Flat by", esc(p.flatten_at || c.flatten_time) + " ET"],
+    ["Last check", esc(p.last_check || "—")],
+  ].concat(p.error ? [["Last error", `<span class="neg" style="white-space:normal">${esc(p.error)}</span>`]] : []));
+  $("pp_chartTitle").textContent = `Today · ${c.symbol}`;
+  $("pp_range").textContent = p.range_hi != null ? `Range ${p.range_lo.toFixed(2)}–${p.range_hi.toFixed(2)}` : "";
+  $("sigTable").tBodies[0].innerHTML = p.signals.length ? p.signals.map(s => `<tr><td class="l">${esc(s.time)}</td><td class="l"><span class="tag ${s.side}">${s.side === "long" ? "▲ Long" : "▼ Short"}</span></td><td>${s.trigger.toFixed(2)}</td><td>${s.stop != null ? s.stop.toFixed(2) : "—"}</td><td>${s.target != null ? s.target.toFixed(2) : "—"}</td><td class="l">${esc(cap(s.action))}</td></tr>`).join("") : NO_SIGNALS;
   drawLive();
 }
 let liveGeom = null, liveHover = null;
@@ -839,16 +1166,16 @@ function drawLive() {
   const bars = p ? p.bars : [];
   const last = p && p.signals.length ? p.signals[p.signals.length - 1] : null;
   liveGeom = drawCandles(cv, bars, {
-    empty: p && p.running ? "Bars appear here after the open (9:30 ET)" : "Start the paper trader to see today's bars",
-    from: c.session_open, to: bars.length ? null : null,
+    empty: p && p.running ? "Bars appear here after the 9:30 ET open" : "Press Start to watch today's session",
+    from: c.session_open,
     range: p && p.range_hi != null ? { hi: p.range_hi, lo: p.range_lo, from: c.session_open, to: rangeEnd(c) } : null,
     levels: p && p.range_hi != null ? [
-      { v: p.range_hi, color: "#6b8fb8", dash: [2, 3] }, { v: p.range_lo, color: "#6b8fb8", dash: [2, 3] },
+      { v: p.range_hi, color: css("--level"), dash: [2, 3] }, { v: p.range_lo, color: css("--level"), dash: [2, 3] },
       ...(last && last.stop != null ? [{ v: last.stop, color: css("--down"), from: last.time, dash: [6, 4] }, { v: last.target, color: css("--up"), from: last.time, dash: [6, 4] }] : []),
     ] : [],
     marks: (p ? p.signals : []).filter(s => bars.some(b => b[0] >= s.time)).map(s => ({ t: bars.find(b => b[0] >= s.time)[0], v: s.trigger, color: "#fff", shape: s.side === "long" ? "up" : "down" })),
   }, liveHover);
-  $("liveLegend").innerHTML = p && p.range_hi != null ? legendHTML([["#6b8fb8", "Opening range", 1], [css("--down"), "Stop", 1], [css("--up"), "Target", 1]]) + "<span>▲▼ signal</span>" : "";
+  $("liveLegend").innerHTML = p && p.range_hi != null ? lg(css("--level"), "Opening range", 1) + (last && last.stop != null ? lg(css("--down"), "Stop", 1) + lg(css("--up"), "Target", 1) : "") + (p.signals.length ? lgMark("▲▼", "#fff", "Signal") : "") : "";
 }
 hoverCandles($("liveChart"), $("liveTip"), () => liveGeom, (i) => { if (i !== liveHover) { liveHover = i; drawLive(); } });
 
@@ -856,7 +1183,8 @@ hoverCandles($("liveChart"), $("liveTip"), () => liveGeom, (i) => { if (i !== li
 window.addEventListener("resize", () => { drawEquity(); drawDay(); drawLive(); });
 (async function boot() {
   await refreshStatus();
-  showTab(localStorage.getItem("orb_tab") || (STATUS && !STATUS.files.length ? "setup" : "backtest"));
+  const files = STATUS ? STATUS.files.length : 0;
+  showTab(files ? (localStorage.getItem("orb_tab") || "backtest") : (STATUS && STATUS.keys ? "setup" : "backtest"));
   pollPaper();
   setInterval(refreshStatus, 15000);
 })();
