@@ -2,3 +2,8 @@ node_modules/
 *.jks
 *.keystore
 keystore*.txt
+orb/data/
+orb/orb_keys.json
+orb/__pycache__/
+orb/*.csv
+orb/orb_paper_log.txt

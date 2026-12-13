@@ -1,0 +1,858 @@
+#!/usr/bin/env python3
+"""
+orb_bot.py - 15-minute Opening Range Breakout (ORB) bot: the strategy engine.
+
+The easiest way to use it is the app:  python orb_app.py  (opens in your browser).
+This file also works on its own from the command line, in three modes:
+
+  download  Fetch 1-minute bars from Alpaca's free market-data API into a CSV.
+  backtest  Run the ORB rules over a CSV of 1-minute bars and report results.
+  paper     Trade the rules live on an Alpaca PAPER account (fake money).
+            The live-money endpoint is deliberately not supported.
+
+Strategy (defaults, all adjustable):
+  * Opening range = high/low of the first 15 minutes after 9:30 AM ET.
+  * Signal = a 5-minute candle (aligned to 9:45) CLOSES above the range high
+    (long) or below the range low (short). Wicks through the range don't count.
+  * Entry = next bar's open (backtest) / market order (paper).
+  * Stop = other side of the range (or the range midpoint with --stop-mode mid).
+  * Target = entry +/- reward_risk x risk (default 2R).
+  * No new entries after 11:30 AM ET, max 1 trade per day, flat by 3:55 PM ET
+    (or 5 minutes before an early close).
+
+Setup:
+  1. Make a free account at https://alpaca.markets and open the Paper Trading
+     dashboard. Generate API keys there (paper keys).
+  2. export ALPACA_API_KEY=...   export ALPACA_SECRET_KEY=...
+     (or type them into the app)
+  3. Python 3.9+ only; no packages to install (standard library only).
+
+Examples:
+  python orb_bot.py download --symbol SPY --start 2025-01-01 --end 2025-12-31 --out spy_1min.csv
+  python orb_bot.py backtest --data spy_1min.csv
+  python orb_bot.py backtest --data spy_1min.csv --stop-mode mid --rr 1.5 --long-only
+  python orb_bot.py paper --symbol SPY --dry-run     # signals only, no orders
+  python orb_bot.py paper --symbol SPY               # places paper orders
+
+CSV format for backtest: header timestamp,open,high,low,close[,volume].
+Timestamps are ISO 8601 bar START times. Timezone-aware values are converted
+to New York time; naive values are assumed to already be New York time.
+"""
+
+import argparse
+import csv
+import json
+import math
+import os
+import sys
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import OrderedDict
+from dataclasses import dataclass, asdict
+from datetime import date, datetime, timedelta, timezone, tzinfo
+from datetime import time as dtime
+
+
+# --------------------------------------------------------------------------
+# New York time. zoneinfo needs the "tzdata" package on Windows, so fall back
+# to the US Eastern rules (DST 2nd Sunday of March to 1st Sunday of November).
+# --------------------------------------------------------------------------
+
+class _USEastern(tzinfo):
+    @staticmethod
+    def _dst_bounds_utc(year):
+        mar1 = datetime(year, 3, 1)
+        second_sun = mar1 + timedelta(days=(6 - mar1.weekday()) % 7 + 7)
+        nov1 = datetime(year, 11, 1)
+        first_sun = nov1 + timedelta(days=(6 - nov1.weekday()) % 7)
+        return second_sun + timedelta(hours=7), first_sun + timedelta(hours=6)
+
+    def _is_dst_local(self, dt):
+        naive = dt.replace(tzinfo=None)
+        start, end = self._dst_bounds_utc(naive.year)
+        return start - timedelta(hours=5) <= naive < end - timedelta(hours=5)
+
+    def utcoffset(self, dt):
+        if dt is None:
+            return timedelta(hours=-5)
+        return timedelta(hours=-4) if self._is_dst_local(dt) else timedelta(hours=-5)
+
+    def dst(self, dt):
+        if dt is None:
+            return timedelta(0)
+        return timedelta(hours=1) if self._is_dst_local(dt) else timedelta(0)
+
+    def tzname(self, dt):
+        return "EDT" if self.dst(dt) else "EST"
+
+    def fromutc(self, dt):
+        naive = dt.replace(tzinfo=None)
+        start, end = self._dst_bounds_utc(naive.year)
+        off = timedelta(hours=-4) if start <= naive < end else timedelta(hours=-5)
+        return (naive + off).replace(tzinfo=self)
+
+
+try:
+    from zoneinfo import ZoneInfo
+    ET = ZoneInfo("America/New_York")
+except Exception:  # no tz database (typical on Windows without tzdata)
+    ET = _USEastern()
+
+ONE_MIN = timedelta(minutes=1)
+
+PAPER_TRADING_URL = "https://paper-api.alpaca.markets"
+DATA_URL = "https://data.alpaca.markets"
+
+
+# --------------------------------------------------------------------------
+# Config and data types
+# --------------------------------------------------------------------------
+
+@dataclass
+class Config:
+    symbol: str = "SPY"
+    session_open: str = "09:30"
+    range_minutes: int = 15
+    confirm_minutes: int = 5
+    entry_cutoff: str = "11:30"
+    flatten_time: str = "15:55"
+    stop_mode: str = "range"        # "range" = opposite side, "mid" = midpoint
+    reward_risk: float = 2.0
+    max_trades_per_day: int = 1
+    max_range_pct: float = 0.0      # skip day if range is wider than this % of price (0 = off)
+    min_range_pct: float = 0.0      # skip day if range is narrower than this % (0 = off)
+    long_only: bool = False
+    qty: int = 1                    # shares per trade
+    slippage: float = 0.0           # backtest only: $ per share lost on entry AND on exit
+
+    @classmethod
+    def from_dict(cls, d):
+        """Build a Config from a dict of (possibly string) values, ignoring unknown keys."""
+        base = cls()
+        kw = {}
+        for k, default in asdict(base).items():
+            if k not in d or d[k] is None or d[k] == "":
+                continue
+            v = d[k]
+            if isinstance(default, bool):
+                v = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
+            elif isinstance(default, int):
+                v = int(float(v))
+            elif isinstance(default, float):
+                v = float(v)
+            else:
+                v = str(v).strip()
+            kw[k] = v
+        cfg = cls(**kw)
+        cfg.symbol = cfg.symbol.upper()
+        cfg.validate()
+        return cfg
+
+    def validate(self):
+        for name in ("session_open", "entry_cutoff", "flatten_time"):
+            try:
+                hm(getattr(self, name))
+            except Exception:
+                raise ValueError(f"{name} must look like HH:MM")
+        if self.stop_mode not in ("range", "mid"):
+            raise ValueError("stop_mode must be 'range' or 'mid'")
+        if self.range_minutes < 1 or self.confirm_minutes < 1:
+            raise ValueError("range and confirm minutes must be at least 1")
+        if self.reward_risk <= 0:
+            raise ValueError("reward:risk must be above 0")
+        if self.qty < 1 or self.max_trades_per_day < 1:
+            raise ValueError("qty and max trades must be at least 1")
+
+
+@dataclass
+class Bar:
+    t: datetime   # bar START time, New York tz-aware
+    o: float
+    h: float
+    l: float
+    c: float
+    v: float = 0.0
+
+
+def hm(s: str) -> dtime:
+    h, m = s.strip().split(":")
+    return dtime(int(h), int(m))
+
+
+def parse_ts(s: str) -> datetime:
+    s = s.strip().replace("Z", "+00:00")
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=ET)
+    return dt.astimezone(ET)
+
+
+# --------------------------------------------------------------------------
+# Strategy: signal logic for one trading day (shared by backtest and paper)
+# --------------------------------------------------------------------------
+
+class OrbDay:
+    """Feed COMPLETED 1-minute bars in time order; on_bar returns a signal or None."""
+
+    def __init__(self, cfg: Config, day: date):
+        self.cfg = cfg
+        self.day = day
+        self.open_dt = datetime.combine(day, hm(cfg.session_open), ET)
+        self.range_end = self.open_dt + timedelta(minutes=cfg.range_minutes)
+        self.cutoff = datetime.combine(day, hm(cfg.entry_cutoff), ET)
+        self.hi = None
+        self.lo = None
+        self.range_bars = 0
+        self.finalized = False
+        self.skip_reason = None
+        self.bucket_start = None
+        self.bucket_close = None
+        self.bucket_done = True
+        self.trades_taken = 0
+
+    def _finalize(self):
+        self.finalized = True
+        if self.range_bars < max(1, int(self.cfg.range_minutes * 0.6)) or self.hi is None:
+            self.skip_reason = "not enough bars in opening range"
+            return
+        width_pct = (self.hi - self.lo) / self.lo * 100
+        if self.cfg.max_range_pct and width_pct > self.cfg.max_range_pct:
+            self.skip_reason = f"range too wide ({width_pct:.2f}%)"
+        elif self.cfg.min_range_pct and width_pct < self.cfg.min_range_pct:
+            self.skip_reason = f"range too narrow ({width_pct:.2f}%)"
+
+    def _evaluate(self, start, close):
+        close_time = start + timedelta(minutes=self.cfg.confirm_minutes)
+        if close_time > self.cutoff:
+            return None
+        if close > self.hi:
+            side = "long"
+        elif close < self.lo and not self.cfg.long_only:
+            side = "short"
+        else:
+            return None
+        return {"side": side, "time": close_time, "trigger": close,
+                "range_hi": self.hi, "range_lo": self.lo}
+
+    def on_bar(self, b: Bar):
+        if b.t < self.open_dt:
+            return None
+        if b.t < self.range_end:
+            self.hi = b.h if self.hi is None else max(self.hi, b.h)
+            self.lo = b.l if self.lo is None else min(self.lo, b.l)
+            self.range_bars += 1
+            if b.t + ONE_MIN >= self.range_end:
+                self._finalize()
+            return None
+        if not self.finalized:
+            self._finalize()
+        if self.skip_reason or self.trades_taken >= self.cfg.max_trades_per_day:
+            return None
+
+        cm = self.cfg.confirm_minutes
+        idx = int((b.t - self.range_end).total_seconds() // 60) // cm
+        start = self.range_end + timedelta(minutes=idx * cm)
+        sig = None
+        if start != self.bucket_start:
+            # The previous confirmation candle never got its last minute (thin data
+            # leaves gaps): judge it on the last close it did get.
+            if self.bucket_start is not None and not self.bucket_done:
+                sig = self._evaluate(self.bucket_start, self.bucket_close)
+            self.bucket_start, self.bucket_done = start, False
+        self.bucket_close = b.c
+        if b.t + ONE_MIN == start + timedelta(minutes=cm):
+            self.bucket_done = True
+            if sig is None:
+                sig = self._evaluate(start, b.c)
+        return sig
+
+    def levels(self, side: str, entry: float):
+        """Return (stop, target, risk) for an entry price, or None if invalid."""
+        mid = (self.hi + self.lo) / 2
+        if side == "long":
+            stop = self.lo if self.cfg.stop_mode == "range" else mid
+            risk = entry - stop
+            target = entry + self.cfg.reward_risk * risk
+        else:
+            stop = self.hi if self.cfg.stop_mode == "range" else mid
+            risk = stop - entry
+            target = entry - self.cfg.reward_risk * risk
+        if risk <= 0:
+            return None
+        return stop, target, risk
+
+
+# --------------------------------------------------------------------------
+# Backtest
+# --------------------------------------------------------------------------
+
+def load_csv(path: str):
+    bars = []
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            row = {k.strip().lower(): v for k, v in row.items() if k}
+            ts = row.get("timestamp") or row.get("time") or row.get("datetime") or row.get("t")
+            if not ts:
+                continue
+            bars.append(Bar(parse_ts(ts), float(row["open"]), float(row["high"]),
+                            float(row["low"]), float(row["close"]),
+                            float(row.get("volume") or 0)))
+    bars.sort(key=lambda b: b.t)
+    return bars
+
+
+def group_days(bars):
+    days = OrderedDict()
+    for b in bars:
+        days.setdefault(b.t.date(), []).append(b)
+    return days
+
+
+def backtest(cfg: Config, bars, start: date = None, end: date = None):
+    """Returns (trades, skipped_counts, n_days, n_no_signal_days)."""
+    days = group_days(bars)
+    trades, skipped, n_days, no_signal = [], {}, 0, 0
+    for day, dbars in days.items():
+        if (start and day < start) or (end and day > end):
+            continue
+        n_days += 1
+        orb = OrbDay(cfg, day)
+        flatten = datetime.combine(day, hm(cfg.flatten_time), ET)
+        pos, pending = None, None
+        traded = False
+
+        for b in dbars:
+            # 1) fill a pending signal at this bar's open
+            if pending and pos is None:
+                lv = orb.levels(pending["side"], b.o)
+                if lv and b.t < flatten:
+                    stop, target, risk = lv
+                    pos = dict(pending, entry=b.o, entry_time=b.t, stop=stop,
+                               target=target, risk=risk)
+                    orb.trades_taken += 1
+                    traded = True
+                pending = None
+
+            # 2) manage an open position on this bar
+            if pos:
+                exit_px = reason = None
+                if b.t >= flatten:
+                    exit_px, reason = b.o, "eod"
+                elif pos["side"] == "long":
+                    if b.l <= pos["stop"]:                 # stop first if both hit (conservative)
+                        exit_px, reason = min(pos["stop"], b.o), "stop"
+                    elif b.h >= pos["target"]:
+                        exit_px, reason = max(pos["target"], b.o), "target"
+                else:
+                    if b.h >= pos["stop"]:
+                        exit_px, reason = max(pos["stop"], b.o), "stop"
+                    elif b.l <= pos["target"]:
+                        exit_px, reason = min(pos["target"], b.o), "target"
+                if reason:
+                    trades.append(close_trade(cfg, pos, exit_px, b.t, reason))
+                    pos = None
+
+            # 3) look for a new signal
+            sig = orb.on_bar(b)
+            if sig and pos is None and pending is None and b.t + ONE_MIN < flatten:
+                pending = sig
+
+        if pos:  # data ended before flatten time (e.g. an early-close day)
+            last = dbars[-1]
+            trades.append(close_trade(cfg, pos, last.c, last.t + ONE_MIN, "eod"))
+        if orb.skip_reason:
+            key = orb.skip_reason.split(" (")[0]
+            skipped[key] = skipped.get(key, 0) + 1
+        elif orb.finalized and not traded:
+            no_signal += 1
+
+    return trades, skipped, n_days, no_signal
+
+
+def close_trade(cfg, pos, exit_px, exit_time, reason):
+    d = 1 if pos["side"] == "long" else -1
+    move = (exit_px - pos["entry"]) * d - 2 * cfg.slippage
+    return {
+        "date": pos["entry_time"].date().isoformat(),
+        "side": pos["side"],
+        "entry_time": pos["entry_time"].strftime("%H:%M"),
+        "entry": round(pos["entry"], 4),
+        "stop": round(pos["stop"], 4),
+        "target": round(pos["target"], 4),
+        "range_hi": round(pos["range_hi"], 4),
+        "range_lo": round(pos["range_lo"], 4),
+        "exit_time": exit_time.strftime("%H:%M"),
+        "exit": round(exit_px, 4),
+        "reason": reason,
+        "r_multiple": round(move / pos["risk"], 3),
+        "pnl": round(move * cfg.qty, 2),
+    }
+
+
+def stats(trades):
+    """Summary numbers for a list of trades (R multiples and $)."""
+    out = {"trades": len(trades)}
+    if not trades:
+        return out
+    rs = [t["r_multiple"] for t in trades]
+    wins = [r for r in rs if r > 0]
+    losses = [r for r in rs if r <= 0]
+    gross_win, gross_loss = sum(wins), -sum(losses)
+    eq, peak, max_dd = 0.0, 0.0, 0.0
+    for r in rs:
+        eq += r
+        peak = max(peak, eq)
+        max_dd = max(max_dd, peak - eq)
+    by_reason = {}
+    for t in trades:
+        by_reason[t["reason"]] = by_reason.get(t["reason"], 0) + 1
+    out.update({
+        "longs": sum(1 for t in trades if t["side"] == "long"),
+        "shorts": sum(1 for t in trades if t["side"] == "short"),
+        "win_rate": len(wins) / len(rs) * 100,
+        "avg_r": sum(rs) / len(rs),
+        "total_r": sum(rs),
+        "profit_factor": (gross_win / gross_loss) if gross_loss else None,  # None = no losses
+        "max_dd_r": max_dd,
+        "avg_win_r": (sum(wins) / len(wins)) if wins else 0.0,
+        "avg_loss_r": (sum(losses) / len(losses)) if losses else 0.0,
+        "pnl": sum(t["pnl"] for t in trades),
+        "exits": by_reason,
+    })
+    for name in ("long", "short"):
+        g = [t["r_multiple"] for t in trades if t["side"] == name]
+        if g:
+            out[name] = {"trades": len(g), "win_rate": sum(1 for r in g if r > 0) / len(g) * 100,
+                         "total_r": sum(g)}
+    return out
+
+
+def summarize(trades, skipped, n_days, cfg, no_signal=0):
+    print(f"\nORB backtest  {cfg.symbol}  | {n_days} days of data")
+    print(f"Rules: {cfg.range_minutes}m range, {cfg.confirm_minutes}m close confirm, "
+          f"stop={cfg.stop_mode}, target={cfg.reward_risk}R, cutoff {cfg.entry_cutoff}, "
+          f"max {cfg.max_trades_per_day}/day{', long only' if cfg.long_only else ''}"
+          f"{f', slippage {cfg.slippage}/share/side' if cfg.slippage else ''}")
+    if skipped:
+        print("Days skipped: " + ", ".join(f"{k}: {v}" for k, v in skipped.items()))
+    print(f"Days with no breakout trade: {no_signal}")
+    s = stats(trades)
+    if not trades:
+        print("No trades.")
+        return
+    print(f"Trades: {s['trades']} ({s['longs']} long, {s['shorts']} short) | exits: "
+          + ", ".join(f"{k} {v}" for k, v in sorted(s["exits"].items())))
+    print(f"Win rate: {s['win_rate']:.1f}%")
+    print(f"Average trade: {s['avg_r']:+.3f}R   Total: {s['total_r']:+.2f}R")
+    pf = s["profit_factor"] if s["profit_factor"] is not None else math.inf
+    print(f"Profit factor: {pf:.2f}   Max drawdown: {s['max_dd_r']:.2f}R")
+    for name in ("long", "short"):
+        if name in s:
+            g = s[name]
+            print(f"  {name.title()}: {g['trades']} trades, {g['win_rate']:.1f}% wins, {g['total_r']:+.2f}R")
+    print(f"P&L at {cfg.qty} share(s)/trade: {s['pnl']:+.2f} (before commissions)")
+
+
+# --------------------------------------------------------------------------
+# Alpaca REST helpers (standard library only)
+# --------------------------------------------------------------------------
+
+_KEYS = {"key": None, "secret": None}
+
+
+def set_keys(key, secret):
+    """Use these keys instead of the ALPACA_API_KEY / ALPACA_SECRET_KEY environment variables."""
+    _KEYS["key"], _KEYS["secret"] = (key or "").strip() or None, (secret or "").strip() or None
+
+
+def have_keys():
+    return bool((_KEYS["key"] or os.environ.get("ALPACA_API_KEY"))
+                and (_KEYS["secret"] or os.environ.get("ALPACA_SECRET_KEY")))
+
+
+def _keys():
+    key = _KEYS["key"] or os.environ.get("ALPACA_API_KEY")
+    secret = _KEYS["secret"] or os.environ.get("ALPACA_SECRET_KEY")
+    if not key or not secret:
+        raise RuntimeError("Set your Alpaca PAPER keys first (ALPACA_API_KEY and ALPACA_SECRET_KEY).")
+    return key, secret
+
+
+def api(method, base, path, params=None, body=None):
+    key, secret = _keys()
+    url = base + path
+    if params:
+        url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret,
+        "Content-Type": "application/json", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else None
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        msg = e.read().decode(errors="ignore")
+        if e.code in (401, 403):
+            msg += " (check that these are PAPER keys, copied correctly, and that your plan allows this data feed)"
+        raise RuntimeError(f"{method} {path} -> HTTP {e.code}: {msg}")
+
+
+def fetch_bars(symbol, start: datetime, end: datetime, feed="iex", progress=None):
+    out, token = [], None
+    while True:
+        resp = api("GET", DATA_URL, f"/v2/stocks/{symbol}/bars", {
+            "timeframe": "1Min",
+            "start": start.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "end": end.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "limit": 10000, "feed": feed, "adjustment": "raw", "page_token": token})
+        for x in (resp or {}).get("bars") or []:
+            out.append(Bar(parse_ts(x["t"]), x["o"], x["h"], x["l"], x["c"], x.get("v", 0)))
+        if progress:
+            progress(len(out), out[-1].t if out else None)
+        token = (resp or {}).get("next_page_token")
+        if not token:
+            return out
+
+
+def download_csv(symbol, start: date, end: date, out_path, feed="iex", progress=None):
+    s = datetime.combine(start, dtime(4, 0), ET)
+    e = datetime.combine(end, dtime(20, 0), ET)
+    bars = fetch_bars(symbol.upper(), s, e, feed, progress)
+    with open(out_path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["timestamp", "open", "high", "low", "close", "volume"])
+        for b in bars:
+            w.writerow([b.t.isoformat(), b.o, b.h, b.l, b.c, b.v])
+    return len(bars)
+
+
+def cmd_download(a):
+    print(f"Downloading {a.symbol} 1-minute bars ({a.feed} feed) {a.start} to {a.end} ...")
+    n = download_csv(a.symbol, date.fromisoformat(a.start), date.fromisoformat(a.end), a.out, a.feed)
+    print(f"Saved {n} bars to {a.out}")
+
+
+# --------------------------------------------------------------------------
+# Paper trading
+# --------------------------------------------------------------------------
+
+def flatten_symbol(symbol, dry, log=print):
+    if dry:
+        log(f"[dry-run] would cancel {symbol} orders and close any position")
+        return
+    for o in api("GET", PAPER_TRADING_URL, "/v2/orders", {"status": "open", "symbols": symbol}) or []:
+        api("DELETE", PAPER_TRADING_URL, f"/v2/orders/{o['id']}")
+    if api("GET", PAPER_TRADING_URL, f"/v2/positions/{symbol}"):
+        api("DELETE", PAPER_TRADING_URL, f"/v2/positions/{symbol}")
+        log(f"Closed {symbol} position")
+    else:
+        log(f"No open {symbol} position to close")
+
+
+class PaperTrader:
+    """Runs the ORB rules live against an Alpaca paper account. Call run() in a thread; stop() ends it."""
+
+    LATE_SIGNAL = timedelta(minutes=3)   # older signals (seen on a restart) are not traded
+
+    def __init__(self, cfg: Config, dry_run=False, feed="iex", log_path="orb_paper_log.txt",
+                 on_log=None):
+        self.cfg, self.dry_run, self.feed = cfg, dry_run, feed
+        self.log_path, self.on_log = log_path, on_log
+        self._stop = threading.Event()
+        self.lock = threading.Lock()
+        self.orb = None
+        self.state = {
+            "running": False, "status": "starting", "day": None,
+            "range_hi": None, "range_lo": None, "skip_reason": None,
+            "signals": [], "bars": [], "account": None, "position": None,
+            "flatten_at": None, "last_check": None, "error": None,
+        }
+
+    # ---- helpers ----
+    def log(self, msg):
+        line = f"{datetime.now(ET):%Y-%m-%d %H:%M:%S} ET  {msg}"
+        if self.on_log:
+            self.on_log(line)
+        else:
+            print(line, flush=True)
+        if self.log_path:
+            try:
+                with open(self.log_path, "a") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
+
+    def _set(self, **kw):
+        with self.lock:
+            self.state.update(kw)
+
+    def snapshot(self):
+        with self.lock:
+            s = dict(self.state)
+            s["signals"] = list(s["signals"])
+            s["bars"] = list(s["bars"])
+            return s
+
+    def stop(self):
+        self._stop.set()
+
+    def _sleep(self, seconds):
+        return self._stop.wait(seconds)
+
+    def _refresh_account(self):
+        acct = api("GET", PAPER_TRADING_URL, "/v2/account")
+        pos = api("GET", PAPER_TRADING_URL, f"/v2/positions/{self.cfg.symbol}")
+        self._set(account={k: acct.get(k) for k in ("account_number", "equity", "cash",
+                                                     "buying_power", "last_equity", "status")} if acct else None,
+                  position={k: pos.get(k) for k in ("qty", "side", "avg_entry_price", "current_price",
+                                                    "unrealized_pl", "unrealized_plpc", "market_value")} if pos else None)
+        return pos
+
+    def _orders_placed_today(self, day_open):
+        """Bot orders already placed today (so a restart doesn't trade twice)."""
+        if self.dry_run:
+            return 0
+        prefix = f"orb-{self.cfg.symbol}-{day_open.date().isoformat()}-"
+        orders = api("GET", PAPER_TRADING_URL, "/v2/orders", {
+            "status": "all", "symbols": self.cfg.symbol, "limit": 100,
+            "after": day_open.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")}) or []
+        return sum(1 for o in orders if (o.get("client_order_id") or "").startswith(prefix))
+
+    # ---- main loop ----
+    def run(self):
+        cfg = self.cfg
+        self._set(running=True, status="connecting", error=None)
+        try:
+            acct = api("GET", PAPER_TRADING_URL, "/v2/account")
+            if not acct:
+                raise RuntimeError("Could not read the paper account. Check that your keys are PAPER keys.")
+        except Exception as e:
+            self.log(f"Could not connect: {e}")
+            self._set(running=False, status="stopped", error=str(e))
+            return
+        self.log(f"Connected to Alpaca PAPER account {acct.get('account_number')} "
+                 f"| equity {acct.get('equity')} | {'DRY RUN, no orders' if self.dry_run else 'orders ON'}")
+        self.log(f"Watching {cfg.symbol}: {cfg.range_minutes}m range, {cfg.confirm_minutes}m confirm, "
+                 f"stop={cfg.stop_mode}, {cfg.reward_risk}R target, cutoff {cfg.entry_cutoff}, "
+                 f"max {cfg.max_trades_per_day}/day, qty {cfg.qty}{', long only' if cfg.long_only else ''}")
+
+        current_day, done_today, last_t = None, False, None
+        while not self._stop.is_set():
+            try:
+                clock = api("GET", PAPER_TRADING_URL, "/v2/clock")
+                now = datetime.now(ET)
+                self._set(last_check=now.strftime("%H:%M:%S"))
+                if not clock["is_open"]:
+                    nxt = parse_ts(clock["next_open"])
+                    wait = max(30, min(1800, (nxt - now).total_seconds() - 60))
+                    self._set(status=f"market closed, opens {nxt:%a %b %d %H:%M} ET")
+                    if self.state.get("status_logged") != nxt:
+                        self.log(f"Market closed. Next open {nxt:%a %Y-%m-%d %H:%M} ET")
+                        self._set(status_logged=nxt)
+                    self._refresh_account()
+                    self._sleep(wait)
+                    continue
+
+                if now.date() != current_day:
+                    current_day = now.date()
+                    self.orb, done_today, last_t = OrbDay(cfg, current_day), False, None
+                    self.orb.trades_taken = self._orders_placed_today(self.orb.open_dt)
+                    self._set(day=current_day.isoformat(), range_hi=None, range_lo=None,
+                              skip_reason=None, signals=[], bars=[])
+                    self.log(f"New session {current_day}"
+                             + (f" ({self.orb.trades_taken} bot order(s) already placed today)"
+                                if self.orb.trades_taken else ""))
+                orb = self.orb
+
+                # Flatten at the set time, or 5 minutes before an early close.
+                flatten = datetime.combine(current_day, hm(cfg.flatten_time), ET)
+                close_at = parse_ts(clock["next_close"])
+                if close_at.date() == current_day:
+                    flatten = min(flatten, close_at - timedelta(minutes=5))
+                self._set(flatten_at=flatten.strftime("%H:%M"))
+
+                if now >= flatten:
+                    if not done_today:
+                        flatten_symbol(cfg.symbol, self.dry_run, self.log)
+                        done_today = True
+                        self.log("Done for the day.")
+                        self._refresh_account()
+                    self._set(status="done for the day")
+                    self._sleep(60)
+                    continue
+
+                if now < orb.open_dt:
+                    self._set(status="waiting for the open")
+                else:
+                    bars = fetch_bars(cfg.symbol, orb.open_dt, now, self.feed)
+                    new = []
+                    for b in bars:
+                        if (last_t is not None and b.t <= last_t) or b.t + ONE_MIN > now:
+                            continue                      # already seen, or still forming
+                        last_t = b.t
+                        new.append([b.t.strftime("%H:%M"), b.o, b.h, b.l, b.c])
+                        was_final = orb.finalized
+                        sig = orb.on_bar(b)
+                        if orb.finalized and not was_final:
+                            if orb.skip_reason:
+                                self.log(f"Opening range {orb.lo:.2f}-{orb.hi:.2f}: skipping today ({orb.skip_reason})")
+                            else:
+                                self.log(f"Opening range set: high {orb.hi:.2f}, low {orb.lo:.2f}")
+                        if sig:
+                            self._handle_signal(sig, now)
+                    with self.lock:
+                        self.state["bars"].extend(new)
+                        self.state.update(range_hi=orb.hi, range_lo=orb.lo, skip_reason=orb.skip_reason)
+                    pos = self._refresh_account()
+                    if pos:
+                        status = "in a position"
+                    elif not orb.finalized:
+                        status = "building the opening range"
+                    elif orb.skip_reason:
+                        status = f"skipping today: {orb.skip_reason}"
+                    elif orb.trades_taken >= cfg.max_trades_per_day:
+                        status = "max trades taken, waiting for flatten time"
+                    elif now >= orb.cutoff:
+                        status = "past entry cutoff, waiting for flatten time"
+                    else:
+                        status = "watching for a breakout"
+                    self._set(status=status, error=None)
+            except Exception as e:  # keep running through network hiccups
+                self.log(f"Error: {e}")
+                self._set(error=str(e))
+
+            # wake a few seconds after the next minute boundary
+            now = datetime.now(ET)
+            self._sleep(max(5, 65 - now.second))
+
+        self._set(running=False, status="stopped")
+        self.log("Paper trader stopped.")
+
+    def _handle_signal(self, sig, now):
+        cfg, orb = self.cfg, self.orb
+        rec = {"time": sig["time"].strftime("%H:%M"), "side": sig["side"],
+               "trigger": round(sig["trigger"], 4), "action": ""}
+        lv = orb.levels(sig["side"], sig["trigger"])
+        if lv:
+            rec["stop"], rec["target"] = round(lv[0], 2), round(lv[1], 2)
+
+        def done(action):
+            rec["action"] = action
+            with self.lock:
+                self.state["signals"].append(rec)
+
+        if now - sig["time"] > self.LATE_SIGNAL:
+            orb.trades_taken += 1      # the backtest would have taken it; don't trade later today
+            self.log(f"Signal {sig['side']} at {rec['time']} was before the bot started: not traded")
+            return done("missed (bot started late)")
+        if not lv:
+            return done("skipped (no room for a stop)")
+        if api("GET", PAPER_TRADING_URL, f"/v2/positions/{cfg.symbol}"):
+            self.log(f"Signal {sig['side']} ignored: already in a position")
+            return done("ignored (already in a position)")
+        stop, target, _ = lv
+        orb.trades_taken += 1
+        self.log(f"SIGNAL {sig['side'].upper()} at {rec['time']} close {sig['trigger']:.2f} "
+                 f"| stop {stop:.2f} | target {target:.2f}")
+        if self.dry_run:
+            return done("dry run (no order)")
+        order = api("POST", PAPER_TRADING_URL, "/v2/orders", body={
+            "symbol": cfg.symbol, "qty": str(cfg.qty),
+            "side": "buy" if sig["side"] == "long" else "sell",
+            "type": "market", "time_in_force": "day", "order_class": "bracket",
+            "client_order_id": f"orb-{cfg.symbol}-{orb.day.isoformat()}-{orb.trades_taken}",
+            "take_profit": {"limit_price": f"{target:.2f}"},
+            "stop_loss": {"stop_price": f"{stop:.2f}"}})
+        self.log(f"Bracket order submitted: id {order.get('id')} status {order.get('status')}")
+        done(f"order sent ({order.get('status')})")
+
+
+def cmd_paper(a, cfg):
+    trader = PaperTrader(cfg, dry_run=a.dry_run, feed=a.feed)
+    try:
+        trader.run()
+    except KeyboardInterrupt:
+        trader.stop()
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+def build_parser():
+    strat = argparse.ArgumentParser(add_help=False)
+    g = strat.add_argument_group("strategy")
+    g.add_argument("--symbol", default="SPY")
+    g.add_argument("--range-minutes", type=int, default=15)
+    g.add_argument("--confirm-minutes", type=int, default=5, help="1 = enter on any 1m close")
+    g.add_argument("--session-open", default="09:30")
+    g.add_argument("--entry-cutoff", default="11:30", help="no new entries after this ET time")
+    g.add_argument("--flatten-time", default="15:55")
+    g.add_argument("--stop-mode", choices=["range", "mid"], default="range")
+    g.add_argument("--rr", type=float, default=2.0, help="reward:risk target multiple")
+    g.add_argument("--max-trades", type=int, default=1, help="max entries per day")
+    g.add_argument("--max-range-pct", type=float, default=0.0)
+    g.add_argument("--min-range-pct", type=float, default=0.0)
+    g.add_argument("--long-only", action="store_true")
+    g.add_argument("--qty", type=int, default=1, help="shares per trade")
+    g.add_argument("--slippage", type=float, default=0.0, help="backtest: $/share lost per side")
+
+    p = argparse.ArgumentParser(description="15-minute ORB bot: download, backtest, paper trade.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("download", help="fetch 1-minute bars from Alpaca to CSV")
+    d.add_argument("--symbol", default="SPY")
+    d.add_argument("--start", required=True, help="YYYY-MM-DD")
+    d.add_argument("--end", required=True, help="YYYY-MM-DD")
+    d.add_argument("--out", default="bars_1min.csv")
+    d.add_argument("--feed", default="iex", help="iex or sip")
+
+    b = sub.add_parser("backtest", parents=[strat], help="backtest on a CSV of 1-minute bars")
+    b.add_argument("--data", required=True)
+    b.add_argument("--trades-out", default="orb_trades.csv")
+
+    pp = sub.add_parser("paper", parents=[strat], help="run live on an Alpaca paper account")
+    pp.add_argument("--dry-run", action="store_true", help="log signals without placing orders")
+    pp.add_argument("--feed", default="iex")
+    return p
+
+
+def config_from(a) -> Config:
+    cfg = Config(symbol=a.symbol.upper(), session_open=a.session_open,
+                 range_minutes=a.range_minutes, confirm_minutes=a.confirm_minutes,
+                 entry_cutoff=a.entry_cutoff, flatten_time=a.flatten_time,
+                 stop_mode=a.stop_mode, reward_risk=a.rr, max_trades_per_day=a.max_trades,
+                 max_range_pct=a.max_range_pct, min_range_pct=a.min_range_pct,
+                 long_only=a.long_only, qty=a.qty, slippage=a.slippage)
+    cfg.validate()
+    return cfg
+
+
+def main():
+    a = build_parser().parse_args()
+    try:
+        if a.cmd == "download":
+            cmd_download(a)
+        elif a.cmd == "backtest":
+            cfg = config_from(a)
+            trades, skipped, n_days, no_signal = backtest(cfg, load_csv(a.data))
+            summarize(trades, skipped, n_days, cfg, no_signal)
+            if trades:
+                with open(a.trades_out, "w", newline="") as f:
+                    w = csv.DictWriter(f, fieldnames=list(trades[0].keys()))
+                    w.writeheader()
+                    w.writerows(trades)
+                print(f"Trade list saved to {a.trades_out}")
+        elif a.cmd == "paper":
+            cmd_paper(a, config_from(a))
+    except (RuntimeError, ValueError) as e:
+        sys.exit(str(e))
+
+
+if __name__ == "__main__":
+    main()
