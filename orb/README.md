@@ -12,6 +12,15 @@ You need Python 3.9 or newer ([python.org](https://www.python.org/downloads/)). 
 
 The app opens in your browser at `http://127.0.0.1:8765`. It only runs on your own computer. Keep the black window open while you use it; close it to quit.
 
+## On Android
+
+There's also a phone app with the same engine and screen (`orblab/`). Download `orb-strategy-lab.apk` from the [Releases page](https://github.com/qr1b/btc15min-watcher/releases) (the "ORB Strategy Lab" release) on a 64-bit Android phone and open it to install.
+
+- Backtests, Compare and signals use the same `orb_bot.py`, so results match the desktop app exactly.
+- Paper trading keeps running with the screen off, with a notification you can stop it from. Tap **Allow** on the Paper trade tab so Android doesn't pause it to save battery. If Android still closes the app, it starts the trader again and won't repeat orders it already placed.
+- Your Alpaca keys are encrypted with a key kept in the phone's secure keystore. Nothing is backed up off the phone.
+- The app has no web server: the screen talks to the engine through a private in-app connection that other apps can't reach.
+
 ## Strategies
 
 Pick one at the top of the rules panel. Results, Compare and Paper trade all use the one picked.
