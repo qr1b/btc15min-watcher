@@ -1,4 +1,4 @@
-name: ORB Backtester (data + APK)
+name: Gap Fill Backtester (data + APK)
 
 on:
   push:
@@ -43,7 +43,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add orb/data
           if git diff --cached --quiet; then echo "No new data"; exit 0; fi
-          git commit -m "ORB data: $(python -c "import json;m=json.load(open('orb/data/meta.json'));print(', '.join(f'{k} to {v[\"to\"]}' for k,v in m.items() if k!='updated'))")"
+          git commit -m "Gap fill data: $(python -c "import json;m=json.load(open('orb/data/meta.json'));print(', '.join(f'{k} to {v[\"to\"]}' for k,v in m.items() if k!='updated'))")"
           for i in 1 2 3; do
             git pull --rebase -X theirs origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && break
             sleep 5
@@ -76,23 +76,23 @@ jobs:
           chmod +x gradlew
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           ./gradlew assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/nq-orb-backtester.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/nq-gap-fill-backtester.apk"
 
       - name: Keep the dev build as a download (no release)
         if: github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: nq-orb-backtester-dev-${{ github.run_number }}
-          path: ${{ runner.temp }}/nq-orb-backtester.apk
+          name: nq-gap-fill-backtester-dev-${{ github.run_number }}
+          path: ${{ runner.temp }}/nq-gap-fill-backtester.apk
 
       - name: Publish to Releases
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: orb-v1.0.${{ github.run_number }}
-          name: NQ ORB Backtester 1.0.${{ github.run_number }}
+          tag_name: gapfill-v1.0.${{ github.run_number }}
+          name: NQ Gap Fill Backtester 1.0.${{ github.run_number }}
           body: |
-            Backtests the 15-minute opening range breakout on Nasdaq-100 futures. Download **nq-orb-backtester.apk** below on your Android phone.
+            Backtests the opening gap fill strategy on Nasdaq-100 futures. Download **nq-gap-fill-backtester.apk** below on your Android phone.
             Built from commit ${{ github.sha }}.
-          files: ${{ runner.temp }}/nq-orb-backtester.apk
+          files: ${{ runner.temp }}/nq-gap-fill-backtester.apk
           make_latest: false

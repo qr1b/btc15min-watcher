@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
-<title>NQ 8 AM ORB Backtester</title>
+<title>NQ Gap Fill Backtester</title>
 <style>
 :root{--bg:#07090f;--ink:#f3f5fb;--mute:#9aa3b8;--edge:rgba(255,255,255,.12);--glass:rgba(255,255,255,.055);--inner:rgba(255,255,255,.07);--gain:#338ced;--loss:#eb6263;--acc:#8b7bff;--warn:#fbb315;--grid:rgba(255,255,255,.08)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -80,7 +80,7 @@ li{margin:3px 0}
 
 <div class="row between">
   <div>
-    <h1 id="title">NQ 8 AM ORB Backtester</h1>
+    <h1 id="title">NQ Gap Fill Backtester</h1>
     <div class="sub" id="dsSub">Loading data…</div>
   </div>
   <div class="sub" id="ver"></div>
@@ -112,20 +112,13 @@ li{margin:3px 0}
   <details class="card" id="setCard">
     <summary class="row between"><h2 style="margin:0">Strategy settings</h2><span class="sub" id="setSum"></span><span class="caret">›</span></summary>
     <div class="grid" style="margin-top:12px">
-      <label class="f"><span>Range starts at (New York)</span><select id="start"><option value="07:00">7:00 AM</option><option value="08:00">8:00 AM</option><option value="08:30">8:30 AM</option><option value="09:00">9:00 AM</option><option value="09:30">9:30 AM (stock open)</option></select></label>
-      <label class="f"><span>Opening range</span><select id="orMin"><option value="5">First 5 min</option><option value="15">First 15 min</option><option value="30">First 30 min</option><option value="60">First 60 min</option></select></label>
-      <label class="f"><span>Entry</span><select id="entry"><option value="stop">Stop order at the break</option><option value="close">5-min close beyond range</option></select></label>
-      <label class="f"><span>Entry buffer (ticks)</span><input id="buf" type="number" min="0" step="1" inputmode="numeric"></label>
-      <label class="f"><span>Direction</span><select id="dir"><option value="both">Long and short</option><option value="long">Long only</option><option value="short">Short only</option></select></label>
-      <label class="f"><span>Trades per day</span><select id="maxTrades"><option value="1">1</option><option value="2">2 (second in the other direction)</option></select></label>
-      <label class="f"><span>No new entries after</span><input id="lastEntry" type="time" step="300"></label>
-      <label class="f"><span>Stop loss</span><select id="stop"><option value="range">Other side of range</option><option value="mid">Middle of range</option><option value="pts">Fixed points</option></select></label>
-      <label class="f" id="stopPtsF"><span>Stop (points)</span><input id="stopPts" type="number" min="1" step="1" inputmode="decimal"></label>
-      <label class="f"><span>Target (R, 0 = none)</span><input id="tgtR" type="number" min="0" step="0.25" inputmode="decimal"></label>
-      <label class="f"><span>Breakeven stop at (R, 0 = off)</span><input id="beR" type="number" min="0" step="0.25" inputmode="decimal"></label>
+      <label class="f"><span>Smallest gap (% of price)</span><input id="minGap" type="number" min="0" step="0.05" inputmode="decimal"></label>
+      <label class="f"><span>Largest gap (%, 0 = no limit)</span><input id="maxGap" type="number" min="0" step="0.05" inputmode="decimal"></label>
+      <label class="f"><span>Entry</span><select id="entry"><option value="open">At the 9:30 open</option><option value="confirm">After first bar turns</option></select></label>
+      <label class="f"><span>Direction</span><select id="dir"><option value="both">Both ways</option><option value="long">Only buy gap-downs</option><option value="short">Only sell gap-ups</option></select></label>
+      <label class="f"><span>Target (% of the gap filled)</span><input id="fill" type="number" min="5" step="5" inputmode="decimal"></label>
+      <label class="f"><span>Stop (× the gap, past the open)</span><input id="stopMult" type="number" min="0.1" step="0.25" inputmode="decimal"></label>
       <label class="f"><span>Flat by (exit time)</span><input id="flat" type="time" step="300"></label>
-      <label class="f"><span>Skip if range under (pts)</span><input id="minW" type="number" min="0" step="1" inputmode="decimal"></label>
-      <label class="f"><span>Skip if range over (pts, 0 = off)</span><input id="maxW" type="number" min="0" step="1" inputmode="decimal"></label>
       <label class="f"><span>Contract</span><select id="contract"><option value="NQ">NQ ($20 / point)</option><option value="MNQ">MNQ ($2 / point)</option></select></label>
       <label class="f"><span>Contracts</span><input id="qty" type="number" min="1" step="1" inputmode="numeric"></label>
       <label class="f"><span>Commission ($ round trip, each)</span><input id="comm" type="number" min="0" step="0.1" inputmode="decimal"></label>
@@ -180,7 +173,7 @@ li{margin:3px 0}
 <section id="t-sweep" class="hide">
   <div class="card">
     <h2>Parameter sweep</h2>
-    <p class="sub">Runs your settings again for every opening-range length and target, on the same dates. Tap a cell to use it.</p>
+    <p class="sub">Runs your settings again for every target and stop size, on the same dates. Tap a cell to use it.</p>
     <div class="row wrap" style="gap:8px;margin:10px 0">
       <label class="f" style="flex:1"><span>Show</span><select id="swMetric"><option value="net">Net profit</option><option value="pf">Profit factor</option><option value="win">Win rate</option><option value="dd">Max drawdown</option><option value="exp">Average R per trade</option></select></label>
       <button class="pri" id="swRun" style="align-self:flex-end">Run sweep</button>
@@ -204,14 +197,16 @@ li{margin:3px 0}
   <div class="card">
     <h2>How the backtest works</h2>
     <ul class="sub">
-      <li><b>Opening range</b>: high and low from 8:00 to 8:15 AM New York time (by default; 7:00 AM Chicago), from 5-minute futures bars. You can start it at 7:00, 8:30, 9:00 or the 9:30 stock open instead, and make it 5 to 60 minutes long. On the trade chart a thin line marks 9:30.</li>
-      <li><b>Entry</b>: a stop order one tick (the buffer) beyond the range high (long) or low (short), or the close of a 5-minute bar beyond it. If the market opens a bar past the level, the fill is at that bar's open.</li>
-      <li><b>Stop and target</b>: the risk (R) is entry to stop. The target is a limit order at the chosen multiple of R. Slippage is added to entries, stops and time exits; limit targets fill at their price.</li>
-      <li><b>Same-bar rule</b>: inside a 5-minute bar the order of the high and low is unknown. If a bar touches both the stop and the target, the backtest counts the stop (the worse case). Results can only be better than this, not worse.</li>
-      <li><b>Exit by time</b>: anything still open is closed at the close of the last bar before the flat-by time (13:00 on half-days).</li>
-      <li><b>Costs</b>: commission per contract per round trip, plus slippage. NQ ticks are 0.25 points ($5 on NQ, $0.50 on MNQ).</li>
-      <li><b>Days</b>: NYSE trading days, bars from 7:00 to 16:00 New York. Days missing any opening-range bar are skipped.</li>
-      <li><b>Sharpe</b>: mean over standard deviation of daily P&amp;L (days with a valid range, traded or not), times √252.</li>
+      <li><b>The idea</b>: when Nasdaq futures open at 9:30 New York time well above or below the previous day's 16:00 close (a gap), price often drifts back toward that close during the morning. The strategy trades against the gap: it sells gap-ups and buys gap-downs, aiming for the previous close.</li>
+      <li><b>Which gaps</b>: only gaps between the smallest and largest size you set, in % of price (0.15% to 1% by default, about 45 to 300 NQ points). Very large gaps usually come from news and tend to keep going, so they're skipped.</li>
+      <li><b>Entry</b>: at the 9:30 open, or (if you choose it) only once the first 5-minute bar has moved toward the fill, at that bar's close.</li>
+      <li><b>Target</b>: a limit order at the chosen share of the gap, measured from the open (100% = the previous close).</li>
+      <li><b>Stop</b>: the chosen multiple of the gap beyond the open, in the gap's direction (1× = as far again as the gap). R is entry to stop.</li>
+      <li><b>Exit by time</b>: anything still open is closed at the close of the last bar before the flat-by time (12:00 by default).</li>
+      <li><b>Same-bar rule</b>: inside a 5-minute bar the order of the high and low is unknown. If a bar touches both the stop and the target, the backtest counts the stop (the worse case).</li>
+      <li><b>Costs</b>: commission per contract per round trip, plus slippage on entries, stops and time exits (limit targets fill at their price). NQ ticks are 0.25 points ($5 on NQ, $0.50 on MNQ).</li>
+      <li><b>Days</b>: NYSE trading days whose previous trading day is also in the data. The previous close is the last bar before 16:00 (13:00 on half-days).</li>
+      <li><b>Sharpe</b>: mean over standard deviation of daily P&amp;L (all tested days, traded or not), times √252.</li>
     </ul>
     <p class="hint">This is a historical simulation for research, not trading advice. Past results do not predict future ones.</p>
   </div>
@@ -221,7 +216,7 @@ li{margin:3px 0}
 
 <script>
 /*ENGINE*/
-const TICK = 0.25, OPEN = 480, DATA_FROM = 420; // default range start 8:00; bars kept from 7:00 (New York)
+const TICK = 0.25, OPEN = 570, CLOSE = 960, DATA_FROM = 420; // 9:30 and 16:00 New York; bars kept from 7:00
 const CONTRACTS = {NQ: {pv: 20, comm: 4.0}, MNQ: {pv: 2, comm: 1.5}};
 
 /** Parses "date,time,open,high,low,close,volume" rows into a Map date -> Map minute -> bar. */
@@ -257,93 +252,80 @@ function toDays(map) {
   return out.sort((a, b) => a.ymd - b.ymd);
 }
 
+/** The NYSE trading day before ymdStr ("YYYYMMDD"). */
+function prevTradingDay(ymdStr) {
+  const d = new Date(Date.UTC(+ymdStr.slice(0, 4), +ymdStr.slice(4, 6) - 1, +ymdStr.slice(6, 8)));
+  for (let i = 0; i < 10; i++) {
+    d.setUTCDate(d.getUTCDate() - 1);
+    const s = d.toISOString().slice(0, 10).replace(/-/g, '');
+    if (isTradingDay(s)) return s;
+  }
+  return '';
+}
+
 /**
- * Runs the opening range breakout over days. P (all prices in index points, times in minutes after midnight New York):
- *  start (minute the range begins, default 8:00), orMin, entry ('stop'|'close'), bufTicks, dir ('both'|'long'|'short'), maxTrades, lastEntry, flat,
- *  stop ('range'|'mid'|'pts'), stopPts, tgtR (0 = none), beR (0 = off), minW, maxW, dows[7] booleans,
- *  pv ($ per point), qty, comm ($ per contract round trip), slipTicks, from, to (YYYYMMDD numbers)
+ * Opening gap fill: fade the 9:30 gap from the previous 16:00 close. P (prices in index points, times in minutes
+ * after midnight New York): minGap, maxGap (% of price, 0 = no limit), entry ('open'|'confirm'), dir ('both'|'long'|'short'),
+ * fill (% of the gap for the target), stopMult (× gap beyond the open), flat, dows[7], pv, qty, comm, slipTicks, from, to.
  */
 function backtest(days, P) {
-  const start = P.start ?? OPEN, buf = P.bufTicks * TICK, slip = P.slipTicks * TICK, orEnd = start + P.orMin, need = P.orMin / 5;
-  const trades = [], daily = [];
-  let missing = 0, filtered = 0, ambiguous = 0;
-  for (const day of days) {
+  const slip = P.slipTicks * TICK, trades = [], daily = [];
+  let missing = 0, filtered = 0, unconfirmed = 0, ambiguous = 0;
+  for (let k = 0; k < days.length; k++) {
+    const day = days[k];
     if (day.ymd < P.from || day.ymd > P.to || !P.dows[day.dow]) continue;
-    const bars = day.bars;
-    let hi = -Infinity, lo = Infinity, n = 0, i = 0;
-    while (i < bars.length && bars[i].m < orEnd) {
-      const b = bars[i++];
-      if (b.m >= start) { if (b.h > hi) hi = b.h; if (b.l < lo) lo = b.l; n++; }
-    }
-    if (n < need) { missing++; continue; } // every 5-minute bar of the range must be there
-    const w = hi - lo;
-    if ((P.minW > 0 && w < P.minW) || (P.maxW > 0 && w > P.maxW)) { filtered++; daily.push({d: day.d, ymd: day.ymd, pnl: 0, n: 0}); continue; }
-
-    let pos = null, count = 0, firstDir = 0, dayPnl = 0, last = null;
-    const close = (exit, why, tOut) => {
-      const pts = (exit - pos.entry) * pos.dir;
-      const usd = pts * P.pv * P.qty - P.comm * P.qty;
-      trades.push({d: day.d, ymd: day.ymd, dir: pos.dir, entry: pos.entry, exit, stop0: pos.stop0, tgt: pos.tgt, risk: pos.risk,
-        tIn: pos.tIn, tOut, why, pts, usd, r: pts / pos.risk, mfe: pos.mfe / pos.risk, mae: pos.mae / pos.risk, hi, lo});
-      dayPnl += usd;
-      pos = null;
-    };
+    const prev = days[k - 1];
+    if (!prev || prev.d !== prevTradingDay(day.d)) { missing++; continue; }
+    let pc = null;
+    for (const b of prev.bars) if (b.m >= OPEN && b.m < CLOSE) pc = b;
+    const bars = day.bars, i0 = bars.findIndex(b => b.m === OPEN);
+    if (!pc || i0 < 0) { missing++; continue; }
+    const prevClose = pc.c, open = bars[i0].o, gap = open - prevClose, size = Math.abs(gap), gapPct = size / prevClose * 100;
+    const rec = {d: day.d, ymd: day.ymd, pnl: 0, n: 0};
+    daily.push(rec);
+    const dir = gap > 0 ? -1 : 1;
+    if (!size || gapPct < P.minGap || (P.maxGap > 0 && gapPct > P.maxGap) || (P.dir === 'long' && dir !== 1) || (P.dir === 'short' && dir !== -1)) { filtered++; continue; }
+    const tgt = open + dir * P.fill / 100 * size, stop = open - dir * P.stopMult * size;
+    let i = i0, entry, tIn;
+    if (P.entry === 'confirm') {
+      const b = bars[i0];
+      if ((b.c - b.o) * dir <= 0) { unconfirmed++; continue; }
+      entry = b.c + dir * slip; tIn = OPEN + 5; i = i0 + 1;
+    } else { entry = open + dir * slip; tIn = OPEN; }
+    const risk = (entry - stop) * dir;
+    if (risk < TICK || (tgt - entry) * dir < TICK) { unconfirmed++; continue; }
+    const pos = {dir, entry, stop, risk, mfe: 0, mae: 0};
+    let exit = null, why = '', tOut = 0, lastBar = null;
     for (; i < bars.length; i++) {
       const b = bars[i];
-      if (b.m >= P.flat) break;
-      last = b;
-      let enteredNow = false;
-      if (!pos && count < P.maxTrades && b.m < P.lastEntry) {
-        const allowL = P.dir !== 'short' && firstDir !== 1, allowS = P.dir !== 'long' && firstDir !== -1;
-        const lt = hi + buf, st = lo - buf;
-        let dir = 0, px = 0;
-        if (P.entry === 'stop') {
-          const lh = allowL && b.h >= lt, sh = allowS && b.l <= st;
-          if (lh && sh) dir = b.o >= lt ? 1 : b.o <= st ? -1 : (lt - b.o <= b.o - st ? 1 : -1); // nearest level first
-          else dir = lh ? 1 : sh ? -1 : 0;
-          if (dir === 1) px = Math.max(lt, b.o) + slip;
-          else if (dir === -1) px = Math.min(st, b.o) - slip;
-        } else {
-          if (allowL && b.c > lt) { dir = 1; px = b.c + slip; }
-          else if (allowS && b.c < st) { dir = -1; px = b.c - slip; }
-        }
-        if (dir) {
-          const stop = P.stop === 'range' ? (dir === 1 ? lo : hi) : P.stop === 'mid' ? (hi + lo) / 2 : px - dir * P.stopPts;
-          const risk = (px - stop) * dir;
-          if (risk >= TICK) {
-            pos = {dir, entry: px, stop, stop0: stop, risk, tgt: P.tgtR > 0 ? px + dir * P.tgtR * risk : null, tIn: b.m, be: false, mfe: 0, mae: 0};
-            count++;
-            if (!firstDir) firstDir = dir;
-            enteredNow = true;
-          }
-        }
-      }
-      if (!pos) continue;
-      if (enteredNow && P.entry === 'close') continue; // filled at this bar's close: manage from the next bar
-      const d = pos.dir;
-      const fav = d === 1 ? b.h - pos.entry : pos.entry - b.l, adv = d === 1 ? pos.entry - b.l : b.h - pos.entry;
+      if (b.m >= P.flat || b.m >= CLOSE) break;
+      lastBar = b;
+      const fav = dir === 1 ? b.h - entry : entry - b.l, adv = dir === 1 ? entry - b.l : b.h - entry;
       if (fav > pos.mfe) pos.mfe = fav;
       if (adv > pos.mae) pos.mae = adv;
-      const stopHit = d === 1 ? b.l <= pos.stop : b.h >= pos.stop;
-      const tgtHit = pos.tgt !== null && (d === 1 ? b.h >= pos.tgt : b.l <= pos.tgt);
+      const stopHit = dir === 1 ? b.l <= stop : b.h >= stop;
+      const tgtHit = dir === 1 ? b.h >= tgt : b.l <= tgt;
+      const first = b.m === tIn && P.entry === 'open'; // entered at this bar's open
       if (stopHit) {
         if (tgtHit) ambiguous++;
-        const gap = !enteredNow && (d === 1 ? b.o <= pos.stop : b.o >= pos.stop);
-        close((gap ? b.o : pos.stop) - d * slip, pos.be ? 'breakeven' : 'stop', b.m + 5);
-        continue;
+        const gapped = !first && (dir === 1 ? b.o <= stop : b.o >= stop);
+        exit = (gapped ? b.o : stop) - dir * slip; why = 'stop'; tOut = b.m + 5; break;
       }
       if (tgtHit) {
-        const gap = !enteredNow && (d === 1 ? b.o >= pos.tgt : b.o <= pos.tgt);
-        close(gap ? b.o : pos.tgt, 'target', b.m + 5);
-        continue;
+        const gapped = !first && (dir === 1 ? b.o >= tgt : b.o <= tgt);
+        exit = gapped ? b.o : tgt; why = 'target'; tOut = b.m + 5; break;
       }
-      // Breakeven only takes effect from the next bar (we can't know the order inside this one)
-      if (P.beR > 0 && !pos.be && fav >= P.beR * pos.risk) { pos.stop = pos.entry; pos.be = true; }
     }
-    if (pos && last) close(last.c - pos.dir * slip, 'time', last.m + 5);
-    daily.push({d: day.d, ymd: day.ymd, pnl: dayPnl, n: count});
+    if (exit === null) {
+      if (!lastBar) { unconfirmed++; continue; }
+      exit = lastBar.c - dir * slip; why = 'time'; tOut = lastBar.m + 5;
+    }
+    const pts = (exit - entry) * dir, usd = pts * P.pv * P.qty - P.comm * P.qty;
+    trades.push({d: day.d, ymd: day.ymd, dir, entry, exit, stop0: stop, tgt, risk, tIn, tOut, why, pts, usd, r: pts / risk,
+      mfe: pos.mfe / risk, mae: pos.mae / risk, prevClose, open, gap, gapPct});
+    rec.pnl = usd; rec.n = 1;
   }
-  return {trades, daily, missing, filtered, ambiguous};
+  return {trades, daily, missing, filtered, unconfirmed, ambiguous};
 }
 
 function summarize(res, capital) {
@@ -428,8 +410,8 @@ const DATASETS = {
   nq: {name: 'NQ futures', file: 'nq_5m.csv', live: 'nq_ext.csv', src: 'CME E-mini Nasdaq-100 futures, continuous front month (Yahoo Finance NQ=F)'},
   ndx: {name: 'Nasdaq-100, 1 year', file: 'ndx_5m.csv', live: 'ndx_ext.csv', src: 'Nasdaq-100 index CFD (Dukascopy USATECHIDXUSD). It moves with NQ futures point for point, offset by the futures premium, so it covers the full year that free futures data (60 days) doesn\'t.'}
 };
-const DEFAULTS = {ds: 'nq', range: 'all', from: '', to: '', start: '08:00', orMin: 15, entry: 'stop', buf: 1, dir: 'both', maxTrades: 1, lastEntry: '12:00', stop: 'range', stopPts: 20, tgtR: 2, beR: 0, flat: '16:00', minW: 0, maxW: 0, contract: 'NQ', qty: 1, comm: 4, slip: 1, capital: 50000, dows: [false, true, true, true, true, true, false]};
-let S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('orb') || '{}'));
+const DEFAULTS = {ds: 'nq', range: 'all', from: '', to: '', minGap: 0.15, maxGap: 1, entry: 'open', dir: 'both', fill: 100, stopMult: 1, flat: '12:00', contract: 'NQ', qty: 1, comm: 4, slip: 1, capital: 50000, dows: [false, true, true, true, true, true, false]};
+let S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('gapfill') || '{}'));
 const cache = {};
 let meta = {};
 let last = null;
@@ -449,7 +431,7 @@ const ymdToIso = d => String(d).slice(0, 4) + '-' + String(d).slice(4, 6) + '-' 
 const px = x => x.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 
-function save() { localStorage.setItem('orb', JSON.stringify(S)); }
+function save() { localStorage.setItem('gapfill', JSON.stringify(S)); }
 
 function loadDataset(key) {
   if (cache[key]) return cache[key];
@@ -460,27 +442,21 @@ function loadDataset(key) {
 }
 
 /* ---------- settings form ---------- */
-const FIELDS = ['start', 'orMin', 'entry', 'buf', 'dir', 'maxTrades', 'lastEntry', 'stop', 'stopPts', 'tgtR', 'beR', 'flat', 'minW', 'maxW', 'contract', 'qty', 'comm', 'slip', 'capital'];
-const NUMERIC = new Set(['orMin', 'buf', 'maxTrades', 'stopPts', 'tgtR', 'beR', 'minW', 'maxW', 'qty', 'comm', 'slip', 'capital']);
+const FIELDS = ['minGap', 'maxGap', 'entry', 'dir', 'fill', 'stopMult', 'flat', 'contract', 'qty', 'comm', 'slip', 'capital'];
+const NUMERIC = new Set(['minGap', 'maxGap', 'fill', 'stopMult', 'qty', 'comm', 'slip', 'capital']);
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function fillForm() {
   for (const f of FIELDS) $(f).value = S[f];
-  $('stopPtsF').classList.toggle('hide', S.stop !== 'pts');
   $('dows').innerHTML = [1, 2, 3, 4, 5].map(i => `<button class="chip ${S.dows[i] ? 'on' : ''}" data-d="${i}">${DOW[i]}</button>`).join('');
   $('dsChips').innerHTML = Object.entries(DATASETS).map(([k, d]) => `<button class="chip ${S.ds === k ? 'on' : ''}" data-k="${k}">${d.name}</button>`).join('');
   for (const b of $('rangeChips').children) b.classList.toggle('on', b.dataset.r === S.range);
-  $('title').textContent = `NQ ${startLabel()} ORB Backtester`;
-  document.title = $('title').textContent;
-  $('setSum').textContent = `${fmtTime(toMin(S.start))} · ${S.orMin}m · ${S.tgtR > 0 ? S.tgtR + 'R' : 'no target'} · ${S.contract}`;
+  $('setSum').textContent = `${S.minGap}–${S.maxGap > 0 ? S.maxGap + '%' : 'any'} gap · ${S.fill}% fill · ${S.stopMult}× stop`;
 }
-
-function startLabel() { const m = toMin(S.start); return m % 60 ? fmtTime(m) : (m / 60 > 12 ? m / 60 - 12 + ' PM' : m / 60 + ' AM'); }
 
 function params() {
   const c = CONTRACTS[S.contract];
-  return {start: toMin(S.start), orMin: S.orMin, entry: S.entry, bufTicks: S.buf, dir: S.dir, maxTrades: S.maxTrades, lastEntry: toMin(S.lastEntry), flat: toMin(S.flat),
-    stop: S.stop, stopPts: S.stopPts, tgtR: S.tgtR, beR: S.beR, minW: S.minW, maxW: S.maxW, dows: S.dows,
+  return {minGap: S.minGap, maxGap: S.maxGap, entry: S.entry, dir: S.dir, fill: S.fill, stopMult: S.stopMult, flat: toMin(S.flat), dows: S.dows,
     pv: c.pv, qty: S.qty, comm: S.comm, slipTicks: S.slip, from: isoToYmd(S.from), to: isoToYmd(S.to)};
 }
 
@@ -508,7 +484,7 @@ function bindForm() {
     if (NUMERIC.has(f)) { v = parseFloat(v); if (!isFinite(v) || v < 0) v = DEFAULTS[f]; }
     if (f === 'contract') S.comm = CONTRACTS[v].comm;
     if (f === 'qty' || f === 'capital') v = Math.max(1, Math.round(v));
-    if ((f === 'lastEntry' || f === 'flat' || f === 'start') && !/^\d\d:\d\d$/.test(v)) v = DEFAULTS[f];
+    if (f === 'flat' && !/^\d\d:\d\d$/.test(v)) v = DEFAULTS[f];
     S[f] = v; save(); fillForm(); schedule();
   });
   $('dows').addEventListener('click', e => { const d = e.target.dataset.d; if (!d) return; S.dows[d] = !S.dows[d]; save(); fillForm(); schedule(); });
@@ -541,10 +517,10 @@ function run() {
 function showResults(on) { for (const el of document.querySelectorAll('.needs-data')) el.classList.toggle('hide', !on); }
 
 function validate(P) {
-  const orEnd = P.start + P.orMin;
-  if (P.lastEntry <= orEnd) return `"No new entries after" must be later than the end of the opening range (${fmtTime(orEnd)}).`;
-  if (P.flat <= orEnd) return `"Flat by" must be later than the end of the opening range (${fmtTime(orEnd)}).`;
-  if (P.stop === 'pts' && !(P.stopPts > 0)) return 'Set the stop in points.';
+  if (P.flat <= OPEN + 5) return '"Flat by" must be after 9:35.';
+  if (P.maxGap > 0 && P.maxGap <= P.minGap) return 'The largest gap must be bigger than the smallest gap.';
+  if (!(P.fill > 0)) return 'Set a target above 0% of the gap.';
+  if (!(P.stopMult > 0)) return 'Set a stop above 0× the gap.';
   if (!P.dows.some(Boolean)) return 'Pick at least one weekday.';
   if (P.from > P.to) return 'The start date is after the end date.';
   return '';
@@ -572,7 +548,7 @@ function renderResults() {
       ${tile('Worst day', fmtUsdC(s.worst))}
       ${tile('Losing streak', s.worstStreak + ' trades')}
     </div>
-    <p class="hint" style="margin-top:10px">${s.days.toLocaleString()} sessions tested, ${s.traded.toLocaleString()} with a trade${res.filtered ? `, ${res.filtered} skipped by the range filter` : ''}${res.missing ? `, ${res.missing} skipped for missing bars` : ''}.
+    <p class="hint" style="margin-top:10px">${s.days.toLocaleString()} sessions tested, ${s.traded.toLocaleString()} traded${res.filtered ? `, ${res.filtered} had no gap in your size range` : ''}${res.unconfirmed ? `, ${res.unconfirmed} gaps not taken (no confirmation, or the target was already reached)` : ''}${res.missing ? `, ${res.missing} skipped for a missing previous day or 9:30 bar` : ''}.
     ${res.ambiguous ? `${res.ambiguous} trades touched stop and target in the same 5-minute bar and were counted as stops.` : ''} Ran in ${ms.toFixed(0)} ms.</p>`;
   lineChart($('eqChart'), s.eqCurve, 'eq', 'var(--gain)', '#338ced', 'Equity');
   lineChart($('ddChart'), s.eqCurve, 'dd', 'var(--loss)', '#eb6263', 'Drawdown');
@@ -696,13 +672,14 @@ function groupTable(title, rows) {
 function renderBreakdown(res) {
   const T = res.trades;
   if (!T.length) { $('brk').innerHTML = '<p class="sub">No trades.</p>'; return; }
-  const WHY = {target: 'Target', stop: 'Stop', breakeven: 'Breakeven stop', time: 'Flat at time'};
-  const hourKey = t => fmtTime(Math.floor(t.tIn / 30) * 30);
+  const WHY = {target: 'Target', stop: 'Stop', time: 'Flat at time'};
+  const SIZES = ['Under 0.25%', '0.25–0.5%', '0.5–0.75%', '0.75–1%', 'Over 1%'];
+  const sizeKey = t => SIZES[t.gapPct < 0.25 ? 0 : t.gapPct < 0.5 ? 1 : t.gapPct < 0.75 ? 2 : t.gapPct < 1 ? 3 : 4];
   $('brk').innerHTML = `<table>
-    ${groupTable('Side', group(T, t => t.dir === 1 ? 'Long' : 'Short', ['Long', 'Short']))}
+    ${groupTable('Side', group(T, t => t.dir === 1 ? 'Gap down, long' : 'Gap up, short', ['Gap down, long', 'Gap up, short']))}
+    ${groupTable('Gap size', group(T, sizeKey, SIZES))}
     ${groupTable('Exit', group(T, t => WHY[t.why], Object.values(WHY)))}
     ${groupTable('Weekday', group(T, t => DOW[new Date(ymdToIso(t.d) + 'T00:00:00Z').getUTCDay()], DOW))}
-    ${groupTable('Entry time', group(T, hourKey).sort((a, b) => a[0] < b[0] ? -1 : 1))}
     ${groupTable('Year', group(T, t => t.d.slice(0, 4)).sort((a, b) => a[0] < b[0] ? -1 : 1))}
   </table>`;
 }
@@ -717,14 +694,14 @@ function renderTrades(reset) {
   const T = filteredTrades();
   if (reset) { trShown = 0; $('trList').innerHTML = ''; }
   $('trCount').textContent = `${T.length.toLocaleString()} trades`;
-  const WHY = {target: 'target', stop: 'stop', breakeven: 'breakeven', time: 'time exit'};
+  const WHY = {target: 'gap filled', stop: 'stop', time: 'time exit'};
   if (!last) { $('trMore').classList.add('hide'); return; }
   const slice = T.slice().reverse().slice(trShown, trShown + 60);
   $('trList').insertAdjacentHTML('beforeend', slice.map(t => `
     <div class="trade" data-i="${last.res.trades.indexOf(t)}">
       <span class="side ${t.dir === 1 ? 'L' : 'S'}">${t.dir === 1 ? 'LONG' : 'SHORT'}</span>
       <div style="min-width:0"><div>${fmtDate(t.d)} <span class="muted">· ${fmtTime(t.tIn)}–${fmtTime(t.tOut)}</span></div>
-        <div class="sub num">${px(t.entry)} → ${px(t.exit)} · ${WHY[t.why]}</div></div>
+        <div class="sub num">gap ${t.gap > 0 ? '+' : '−'}${t.gapPct.toFixed(2)}% · ${px(t.entry)} → ${px(t.exit)} · ${WHY[t.why]}</div></div>
       <div style="text-align:right"><div class="num"><b>${fmtUsd(t.usd)}</b></div><div class="sub num">${fmtR(t.r)}</div></div>
     </div>`).join(''));
   trShown += slice.length;
@@ -737,12 +714,13 @@ function openTrade(t) {
   $('sheetCard').innerHTML = `
     <div class="row between"><h2 style="margin:0">${fmtDate(t.d)}</h2><button id="shClose">Close</button></div>
     <div class="chart" style="margin-top:10px"><canvas id="dayCv" height="300"></canvas></div>
-    <div class="legend"><span><i style="background:rgba(139,123,255,.8)"></i>Opening range</span><span><i style="background:#eb6263"></i>Stop</span><span><i style="background:#338ced"></i>Target</span><span>▲ long entry · ▼ short entry · ● exit</span></div>
+    <div class="legend"><span><i style="background:rgba(139,123,255,.8)"></i>Previous close</span><span><i style="background:#eb6263"></i>Stop</span><span><i style="background:#338ced"></i>Target</span><span>▲ long entry · ▼ short entry · ● exit</span></div>
     ${same.map(x => `<div class="tiles" style="margin-top:12px">
       ${tile('Side', x.dir === 1 ? 'Long' : 'Short')}${tile('Result', fmtUsd(x.usd))}${tile('R', fmtR(x.r))}
-      ${tile('Entry ' + fmtTime(x.tIn), px(x.entry))}${tile('Exit ' + fmtTime(x.tOut), px(x.exit))}${tile('Exit by', x.why)}
-      ${tile('Stop', px(x.stop0))}${tile('Target', x.tgt ? px(x.tgt) : '—')}${tile('Range', px(x.hi - x.lo) + ' pts')}
-      ${tile('Best (MFE)', '+' + x.mfe.toFixed(2) + 'R')}${tile('Worst (MAE)', '−' + x.mae.toFixed(2) + 'R')}${tile('Points', (x.pts >= 0 ? '+' : '') + x.pts.toFixed(2))}
+      ${tile('Entry ' + fmtTime(x.tIn), px(x.entry))}${tile('Exit ' + fmtTime(x.tOut), px(x.exit))}${tile('Points', (x.pts >= 0 ? '+' : '') + x.pts.toFixed(2))}
+      ${tile('Stop', px(x.stop0))}${tile('Target', px(x.tgt))}${tile('Gap, ' + Math.abs(x.gap).toFixed(0) + ' pts', (x.gap > 0 ? '+' : '−') + x.gapPct.toFixed(2) + '%')}
+      ${tile('Previous close', px(x.prevClose))}${tile('9:30 open', px(x.open))}${tile('Exit by', x.why === 'target' ? 'gap filled' : x.why)}
+      ${tile('Best (MFE)', '+' + x.mfe.toFixed(2) + 'R')}${tile('Worst (MAE)', '−' + x.mae.toFixed(2) + 'R')}${tile('Risk', px(x.risk) + ' pts')}
     </div>`).join('')}`;
   $('sheet').classList.add('on');
   $('shClose').onclick = () => $('sheet').classList.remove('on');
@@ -751,10 +729,10 @@ function openTrade(t) {
 
 function dayChart(cv, day, trades) {
   const {ctx, w, h} = setupCanvas(cv);
-  const from = Math.min(last.P.start, 570), bars = day.bars.filter(b => b.m >= from && b.m < 960);
+  const from = OPEN, bars = day.bars.filter(b => b.m >= from && b.m < CLOSE);
   const t0 = trades[0];
   let lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h));
-  for (const t of trades) { lo = Math.min(lo, t.stop0, t.tgt || lo); hi = Math.max(hi, t.stop0, t.tgt || hi); }
+  for (const t of trades) { lo = Math.min(lo, t.stop0, t.tgt, t.prevClose); hi = Math.max(hi, t.stop0, t.tgt, t.prevClose); }
   const pad = (hi - lo) * 0.04; lo -= pad; hi += pad;
   const L = 6, R = 52, T = 6, B = 18, pw = w - L - R, ph = h - T - B;
   const slot = pw / ((960 - from) / 5), X = m => L + (m - from) / 5 * slot + slot / 2, Y = v => T + (hi - v) / (hi - lo) * ph;
@@ -764,13 +742,14 @@ function dayChart(cv, day, trades) {
     ctx.fillStyle = '#9aa3b8'; ctx.fillText(t.toLocaleString('en-US'), w - R + 4, Y(t));
   }
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  for (const m of [from + 60 - from % 60, 720, 840, 960].filter((v, i, a) => a.indexOf(v) === i && v - from >= 45)) ctx.fillText(fmtTime(m), Math.min(Math.max(X(m) - slot / 2, L + 14), L + pw - 14), h - B + 4);
-  // opening range box
-  const orEnd = last.P.start + last.P.orMin, orX = X(last.P.start) - slot / 2;
-  ctx.fillStyle = 'rgba(139,123,255,.18)'; ctx.fillRect(orX, Y(t0.hi), X(orEnd) - slot / 2 - orX, Y(t0.lo) - Y(t0.hi));
-  if (last.P.start < 570) { ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(X(570) - slot / 2, T, 1, ph); }
-  ctx.strokeStyle = 'rgba(139,123,255,.8)'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
-  for (const v of [t0.hi, t0.lo]) { ctx.beginPath(); ctx.moveTo(orX, Y(v)); ctx.lineTo(L + pw, Y(v)); ctx.stroke(); }
+  for (const m of [600, 720, 840, 960]) ctx.fillText(fmtTime(m), Math.min(Math.max(X(m) - slot / 2, L + 14), L + pw - 14), h - B + 4);
+  // the gap: previous close to the open
+  const gx = L, gw = pw;
+  ctx.fillStyle = 'rgba(139,123,255,.12)'; ctx.fillRect(gx, Math.min(Y(t0.open), Y(t0.prevClose)), gw, Math.abs(Y(t0.open) - Y(t0.prevClose)));
+  ctx.strokeStyle = 'rgba(139,123,255,.85)'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(L, Y(t0.prevClose)); ctx.lineTo(L + pw, Y(t0.prevClose)); ctx.stroke();
+  ctx.setLineDash([]); ctx.fillStyle = '#c9c2ff'; ctx.textAlign = 'left'; ctx.textBaseline = t0.dir === 1 ? 'bottom' : 'top';
+  ctx.fillText('previous close', L + 4, Y(t0.prevClose) + (t0.dir === 1 ? -3 : 3));
   // candles
   const bw = Math.max(1.5, slot * 0.62);
   ctx.setLineDash([]);
@@ -781,7 +760,7 @@ function dayChart(cv, day, trades) {
     ctx.fillStyle = col; ctx.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
   }
   for (const t of trades) {
-    const x1 = X(t.tIn) - slot / 2, x2 = X(t.tOut - 5) + slot / 2;
+    const x1 = X(t.tIn) - slot / 2, x2 = X(Math.min(last.P.flat, CLOSE) - 5) + slot / 2; // stop and target stay in force until flat time
     ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
     ctx.strokeStyle = '#eb6263'; ctx.beginPath(); ctx.moveTo(x1, Y(t.stop0)); ctx.lineTo(x2, Y(t.stop0)); ctx.stroke();
     if (t.tgt) { ctx.strokeStyle = '#338ced'; ctx.beginPath(); ctx.moveTo(x1, Y(t.tgt)); ctx.lineTo(x2, Y(t.tgt)); ctx.stroke(); }
@@ -798,21 +777,14 @@ function dayChart(cv, day, trades) {
 }
 
 /* ---------- sweep ---------- */
-const SW_OR = [5, 15, 30, 60], SW_R = [0.5, 1, 1.5, 2, 2.5, 3, 4, 0];
+const SW_STOP = [0.5, 1, 1.5, 2], SW_FILL = [25, 50, 75, 100, 125, 150];
 let swData = null;
 function runSweep() {
   const days = loadDataset(S.ds), base = params();
-  swData = [];
-  for (const r of SW_R) {
-    const row = [];
-    for (const o of SW_OR) {
-      const P = Object.assign({}, base, {orMin: o, tgtR: r});
-      if (P.lastEntry <= P.start + o || P.flat <= P.start + o) { row.push(null); continue; }
-      const s = summarize(backtest(days, P), S.capital);
-      row.push({o, r, net: s.net, pf: s.pf, win: s.winRate, dd: -s.maxDD, exp: s.avgR, n: s.n});
-    }
-    swData.push(row);
-  }
+  swData = SW_FILL.map(f => SW_STOP.map(m => {
+    const s = summarize(backtest(days, Object.assign({}, base, {fill: f, stopMult: m})), S.capital);
+    return {f, m, net: s.net, pf: s.pf, win: s.winRate, dd: -s.maxDD, exp: s.avgR, n: s.n};
+  }));
   renderSweep();
 }
 function renderSweep() {
@@ -830,8 +802,8 @@ function renderSweep() {
     const lo = Math.min(...vals), hi = Math.max(...vals);
     bg = c => `rgba(51,140,237,${(0.12 + 0.68 * (hi > lo ? (c[k] - lo) / (hi - lo) : 0.5)).toFixed(2)})`;
   }
-  $('swOut').innerHTML = `<table class="sweep"><tr><th style="text-align:left">Target ↓ · Range →</th>${SW_OR.map(o => `<th>${o} min</th>`).join('')}</tr>
-    ${swData.map((row, i) => `<tr><td style="text-align:left;cursor:default">${SW_R[i] ? SW_R[i] + 'R' : 'None'}</td>${row.map(c => c ? `<td data-o="${c.o}" data-r="${c.r}" style="background:${bg(c)};${c.o === S.orMin && c.r === S.tgtR ? 'outline:2px solid #f3f5fb;' : ''}" title="${c.n} trades">${fmt(c)}</td>` : '<td>—</td>').join('')}</tr>`).join('')}
+  $('swOut').innerHTML = `<table class="sweep"><tr><th style="text-align:left">Target ↓ · Stop →</th>${SW_STOP.map(m => `<th>${m}× gap</th>`).join('')}</tr>
+    ${swData.map((row, i) => `<tr><td style="text-align:left;cursor:default">${SW_FILL[i]}% fill</td>${row.map(c => `<td data-f="${c.f}" data-m="${c.m}" style="background:${bg(c)};${c.f === S.fill && c.m === S.stopMult ? 'outline:2px solid #f3f5fb;' : ''}" title="${c.n} trades">${fmt(c)}</td>`).join('')}</tr>`).join('')}
   </table><p class="hint">${k === 'dd' ? 'Darker blue means a smaller drawdown.' : k === 'win' ? 'Darker blue means a higher win rate.' : 'Blue made money, red lost money; darker means further from break-even.'} White outline: your current settings.</p>`;
 }
 
@@ -947,8 +919,8 @@ $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') $('shee
 $('swRun').onclick = () => { $('swOut').innerHTML = '<p class="sub">Running…</p>'; setTimeout(runSweep, 30); };
 $('swMetric').onchange = renderSweep;
 $('swOut').addEventListener('click', e => {
-  const c = e.target.closest('td[data-o]'); if (!c) return;
-  S.orMin = +c.dataset.o; S.tgtR = +c.dataset.r; save(); fillForm(); run(); renderSweep();
+  const c = e.target.closest('td[data-f]'); if (!c) return;
+  S.fill = +c.dataset.f; S.stopMult = +c.dataset.m; save(); fillForm(); run(); renderSweep();
 });
 $('dl').onclick = download;
 $('dlNdx').onclick = downloadNdx;

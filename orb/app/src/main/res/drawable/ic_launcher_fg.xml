@@ -2,16 +2,17 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- opening range box -->
-    <path android:fillColor="#338B7BFF" android:strokeColor="#8B7BFF" android:strokeWidth="2"
-        android:pathData="M28,52 L58,52 L58,72 L28,72 Z"/>
-    <!-- candles inside the range -->
-    <path android:fillColor="#FF5F7E" android:pathData="M34,56 h5 v12 h-5 z"/>
-    <path android:fillColor="#2FE0A0" android:pathData="M45,58 h5 v9 h-5 z"/>
-    <!-- breakout candle -->
-    <path android:fillColor="#2FE0A0" android:pathData="M63,38 h7 v26 h-7 z"/>
-    <path android:strokeColor="#2FE0A0" android:strokeWidth="2" android:pathData="M66.5,32 V70"/>
-    <!-- arrow -->
+    <!-- the gap: previous close up to the open -->
+    <path android:fillColor="#338B7BFF" android:pathData="M26,44 L82,44 L82,62 L26,62 Z"/>
+    <!-- previous close line -->
+    <path android:strokeColor="#8B7BFF" android:strokeWidth="2" android:pathData="M26,62 H82"/>
+    <!-- yesterday's last candle, closing at the line -->
+    <path android:fillColor="#338CED" android:pathData="M32,62 h7 v12 h-7 z"/>
+    <path android:strokeColor="#338CED" android:strokeWidth="2" android:pathData="M35.5,58 V78"/>
+    <!-- today's opening candle, gapped up and falling back -->
+    <path android:fillColor="#EB6263" android:pathData="M52,36 h7 v10 h-7 z"/>
+    <path android:strokeColor="#EB6263" android:strokeWidth="2" android:pathData="M55.5,32 V50"/>
+    <!-- arrow back to the previous close -->
     <path android:strokeColor="#F3F5FB" android:strokeWidth="3.5" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M74,46 L82,34 M76,34 H82 V40"/>
+        android:pathData="M64,38 Q74,42 74,56 M69,52 L74,58 L79,52"/>
 </vector>

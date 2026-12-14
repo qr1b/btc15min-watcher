@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Downloads Nasdaq-100 futures intraday bars for the ORB backtester app.
+"""Downloads Nasdaq-100 futures intraday bars for the NQ Gap Fill Backtester app.
 
 Writes two files under orb/data (bundled into the APK):
   nq_5m.csv   CME E-mini Nasdaq-100 futures (Yahoo Finance NQ=F, continuous front month).
@@ -9,7 +9,7 @@ Writes two files under orb/data (bundled into the APK):
               It tracks the futures tick for tick (offset by the futures basis), so it
               gives years of history that free futures data does not.
 
-Bars from 07:00 to 16:00 New York time are kept (covers the 8:00 and the 9:30 opening ranges), NYSE trading days.
+Bars from 07:00 to 16:00 New York time are kept (the strategy uses 9:30 to 16:00; the earlier bars are kept for other uses), NYSE trading days.
 Row format: date(YYYYMMDD, New York),time(HHMM, bar start),open,high,low,close,volume
 Standard library only. A source that fails leaves its file as it was.
 """

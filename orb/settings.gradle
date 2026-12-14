@@ -1,2 +1,2 @@
-rootProject.name = 'nq-orb-backtester'
+rootProject.name = 'nq-gap-fill-backtester'
 include ':app'
