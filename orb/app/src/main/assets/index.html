@@ -142,20 +142,20 @@ li{margin:3px 0}
     <div class="sub">Loading…</div>
   </div>
 
-  <div class="card">
+  <div class="card needs-data">
     <h2>Equity</h2>
     <div class="chart" id="eqChart"><canvas height="200"></canvas><div class="tip"></div></div>
     <h2 style="margin-top:14px">Drawdown</h2>
     <div class="chart" id="ddChart"><canvas height="110"></canvas><div class="tip"></div></div>
   </div>
 
-  <div class="card">
+  <div class="card needs-data">
     <h2>Monthly P&amp;L</h2>
     <div class="scroll" id="cal"></div>
     <div class="hint" style="margin-top:6px">Dollars per month (k = thousands). Blue cells made money, red cells lost money; darker means bigger. Yearly totals are under Breakdown.</div>
   </div>
 
-  <div class="card">
+  <div class="card needs-data">
     <h2>Breakdown</h2>
     <div class="scroll" id="brk"></div>
   </div>
@@ -196,6 +196,9 @@ li{margin:3px 0}
     <div id="dataInfo"></div>
     <button class="pri" id="dl" style="width:100%;margin-top:10px">Download latest NQ futures bars</button>
     <div class="hint" id="dlMsg" style="margin-top:6px">Fetches the last 60 days of 5-minute NQ=F bars from Yahoo Finance and adds any new days to what's on this phone.</div>
+    <button class="pri" id="dlNdx" style="width:100%;margin-top:14px">Download 1 year of Nasdaq-100 bars</button>
+    <div class="bar hide" id="ndxBar"><div></div></div>
+    <div class="hint" id="ndxMsg" style="margin-top:6px">Fetches the past year of 1-minute Nasdaq-100 bars from Dukascopy (about 250 files, a few MB) and keeps the regular-hours 5-minute bars. Tap again later to fill in only the missing days.</div>
   </div>
   <div class="card">
     <h2>How the backtest works</h2>
@@ -422,7 +425,7 @@ const $ = id => document.getElementById(id);
 const N = window.N;
 const DATASETS = {
   nq: {name: 'NQ futures', file: 'nq_5m.csv', live: 'nq_live.csv', src: 'CME E-mini Nasdaq-100 futures, continuous front month (Yahoo Finance NQ=F)'},
-  ndx: {name: 'Nasdaq-100, 1 year', file: 'ndx_5m.csv', src: 'Nasdaq-100 index CFD (Dukascopy USATECHIDXUSD). It moves with NQ futures point for point, offset by the futures premium, so it covers the full year that free futures data (60 days) doesn\'t.'}
+  ndx: {name: 'Nasdaq-100, 1 year', file: 'ndx_5m.csv', live: 'ndx_live.csv', src: 'Nasdaq-100 index CFD (Dukascopy USATECHIDXUSD). It moves with NQ futures point for point, offset by the futures premium, so it covers the full year that free futures data (60 days) doesn\'t.'}
 };
 const DEFAULTS = {ds: 'nq', range: 'all', from: '', to: '', orMin: 15, entry: 'stop', buf: 1, dir: 'both', maxTrades: 1, lastEntry: '12:00', stop: 'range', stopPts: 20, tgtR: 2, beR: 0, flat: '16:00', minW: 0, maxW: 0, contract: 'NQ', qty: 1, comm: 4, slip: 1, capital: 50000, dows: [false, true, true, true, true, true, false]};
 let S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('orb') || '{}'));
@@ -516,9 +519,10 @@ function run() {
   applyRange(days);
   const m = meta[S.ds];
   $('dsSub').textContent = days.length ? `${DATASETS[S.ds].name} · ${days.length.toLocaleString()} days · ${fmtDate(days[0].d)} – ${fmtDate(days[days.length - 1].d)}` : 'No data in this app for ' + DATASETS[S.ds].name;
-  if (!days.length) { $('resCard').innerHTML = `<p>No bars for this data set yet.</p><p class="sub">Open the Data tab and download the latest NQ futures bars.</p>`; return; }
+  if (!days.length) { showResults(false); last = null; renderTrades(true); $('resCard').innerHTML = `<p>No bars for this data set yet.</p><p class="sub">Open the Data tab and tap <b>${S.ds === 'ndx' ? 'Download 1 year of Nasdaq-100 bars' : 'Download latest NQ futures bars'}</b>.</p>`; return; }
   const P = params();
   const msg = validate(P);
+  showResults(!msg);
   if (msg) { $('resCard').innerHTML = `<p class="warn">${esc(msg)}</p>`; return; }
   const t0 = performance.now();
   const res = backtest(days, P);
@@ -528,6 +532,8 @@ function run() {
   renderTrades(true);
   $('swOut').innerHTML = '<p class="sub">Tap Run sweep.</p>';
 }
+
+function showResults(on) { for (const el of document.querySelectorAll('.needs-data')) el.classList.toggle('hide', !on); }
 
 function validate(P) {
   const orEnd = OPEN + P.orMin;
@@ -707,6 +713,7 @@ function renderTrades(reset) {
   if (reset) { trShown = 0; $('trList').innerHTML = ''; }
   $('trCount').textContent = `${T.length.toLocaleString()} trades`;
   const WHY = {target: 'target', stop: 'stop', breakeven: 'breakeven', time: 'time exit'};
+  if (!last) { $('trMore').classList.add('hide'); return; }
   const slice = T.slice().reverse().slice(trShown, trShown + 60);
   $('trList').insertAdjacentHTML('beforeend', slice.map(t => `
     <div class="trade" data-i="${last.res.trades.indexOf(t)}">
@@ -830,13 +837,67 @@ function renderData() {
     const liveDays = live ? new Set(live.split('\n').filter(l => /^\d{8},/.test(l)).map(l => l.slice(0, 8))).size : 0;
     return `<div style="margin-bottom:12px"><b>${d.name}</b> ${days.length ? `<span class="sub">· ${days.length.toLocaleString()} days, ${fmtDate(days[0].d)} – ${fmtDate(days[days.length - 1].d)}</span>` : '<span class="warn">· no data yet</span>'}
       <div class="sub">${d.src}</div>
-      ${d.live ? `<div class="hint">${liveDays ? `${liveDays} days were downloaded on this phone; the rest came with the app.` : 'All of it came with the app.'}</div>` : ''}</div>`;
+      ${d.live ? `<div class="hint">${liveDays ? `${liveDays} days were downloaded on this phone${liveDays < days.length ? '; the rest came with the app' : ''}.` : days.length ? 'All of it came with the app.' : ''}</div>` : ''}</div>`;
   });
   $('dataInfo').innerHTML = rows.join('') + `<p class="hint">Bundled data last updated ${meta.updated ? new Date(meta.updated.replace('Z', ':00Z')).toLocaleString() : 'unknown'}. Yahoo only keeps 60 days of 5-minute futures bars, so the app's build adds each week's bars to its history; downloading here fills in the days since.</p>`;
 }
 
-const pending = {};
-window.onNative = (id, ok, body) => { const f = pending[id]; delete pending[id]; if (f) f(ok, body); };
+const pending = {}, progress = {};
+window.onNative = (id, ok, body) => {
+  if (id.endsWith(':progress')) { const p = progress[id.slice(0, -9)]; if (p) p(body); return; }
+  const f = pending[id]; delete pending[id]; delete progress[id]; if (f) f(ok, body);
+};
+
+/** Merges rows (Map "date,time" -> "o,h,l,c,v") into a file of bars saved on this phone. */
+function mergeLive(key, rows) {
+  const file = DATASETS[key].live;
+  const old = N.readFile(file).split('\n').filter(l => /^\d{8},\d{4},/.test(l));
+  const all = new Map(old.map(l => [l.slice(0, 13), l.slice(14)]));
+  for (const [k, v] of rows) all.set(k, v);
+  const keys = [...all.keys()].sort();
+  if (!N.writeFile(file, 'date,time,open,high,low,close,volume\n' + keys.map(k => k + ',' + all.get(k)).join('\n') + '\n')) throw new Error('could not save the file');
+  delete cache[key];
+}
+
+function nyToday() {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'}).formatToParts(new Date())) p[x.type] = x.value;
+  return p.year + p.month + p.day;
+}
+
+async function downloadNdx() {
+  if (!N || !N.dukascopy) return;
+  const btn = $('dlNdx'), msg = $('ndxMsg'), bar = $('ndxBar');
+  const have = new Set(loadDataset('ndx').map(d => d.d)), today = nyToday();
+  const want = [];
+  const d = new Date(Date.UTC(+today.slice(0, 4) - 1, +today.slice(4, 6) - 1, +today.slice(6, 8)));
+  for (; ; d.setUTCDate(d.getUTCDate() + 1)) {
+    const s = d.toISOString().slice(0, 10).replace(/-/g, '');
+    if (s >= today) break; // today's file only exists after the day ends (UTC)
+    if (isTradingDay(s) && !have.has(s)) want.push(s);
+  }
+  if (!want.length) { msg.textContent = 'You already have every trading day of the past year.'; return; }
+  btn.disabled = true; bar.classList.remove('hide'); bar.firstElementChild.style.width = '0';
+  msg.textContent = `Downloading ${want.length} days…`;
+  const id = 'd' + Math.random().toString(36).slice(2);
+  progress[id] = p => { const [a, b] = p.split('/').map(Number); bar.firstElementChild.style.width = (a / b * 100) + '%'; msg.textContent = `Downloading… ${a} of ${b} days`; };
+  const r = await new Promise(res => { pending[id] = (ok, body) => res({ok, body}); N.dukascopy(id, want.join(',')); });
+  try {
+    if (!r.ok) throw new Error(r.body);
+    const j = JSON.parse(r.body), rows = new Map();
+    for (const l of j.rows.split('\n')) if (/^\d{8},\d{4},/.test(l)) rows.set(l.slice(0, 13), l.slice(14));
+    if (!rows.size && j.failed.length) throw new Error(`all ${j.failed.length} days failed. Check the internet connection and try again`);
+    mergeLive('ndx', rows);
+    const after = loadDataset('ndx');
+    msg.innerHTML = `Done: ${after.length} days stored${after.length ? `, ${fmtDate(after[0].d)} – ${fmtDate(after[after.length - 1].d)}` : ''}.` +
+      (j.failed.length ? ` <span class="warn">${j.failed.length} days failed; tap again to retry them.</span>` : '');
+    renderData();
+    if (S.ds === 'ndx') run();
+  } catch (e) {
+    msg.innerHTML = `<span class="warn">Download failed: ${esc(e.message || e)}</span>`;
+  }
+  btn.disabled = false; bar.classList.add('hide');
+}
 function get(url) { return new Promise(res => { const id = 'g' + Math.random().toString(36).slice(2); pending[id] = (ok, body) => res({ok, body}); N.get(id, url); }); }
 
 async function download() {
@@ -851,15 +912,8 @@ async function download() {
   try {
     if (!r.ok) throw new Error(r.body);
     const rows = yahooToCSV(r.body, Date.now());
-    const before = loadDataset('nq');
-    const had = new Set(before.map(d => d.d));
-    const old = N.readFile('nq_live.csv').split('\n').filter(l => /^\d{8},\d{4},/.test(l));
-    const all = new Map(old.map(l => [l.slice(0, 13), l.slice(14)]));
-    for (const [k, v] of rows) all.set(k, v);
-    const keys = [...all.keys()].sort();
-    const ok = N.writeFile('nq_live.csv', 'date,time,open,high,low,close,volume\n' + keys.map(k => k + ',' + all.get(k)).join('\n') + '\n');
-    if (!ok) throw new Error('could not save the file');
-    delete cache.nq;
+    const had = new Set(loadDataset('nq').map(d => d.d));
+    mergeLive('nq', rows);
     const after = loadDataset('nq');
     const added = after.filter(d => !had.has(d.d)).length;
     msg.textContent = `Done: ${rows.size.toLocaleString()} bars received, ${added} new day${added === 1 ? '' : 's'} added. Data now runs to ${fmtDate(after[after.length - 1].d)}.`;
@@ -891,6 +945,7 @@ $('swOut').addEventListener('click', e => {
   S.orMin = +c.dataset.o; S.tgtR = +c.dataset.r; save(); fillForm(); run(); renderSweep();
 });
 $('dl').onclick = download;
+$('dlNdx').onclick = downloadNdx;
 let rz = 0;
 window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => last && renderResults(), 150); });
 

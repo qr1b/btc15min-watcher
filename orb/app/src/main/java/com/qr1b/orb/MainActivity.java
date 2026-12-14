@@ -22,6 +22,11 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** One screen: the backtester page (assets/index.html). Java only reads files and downloads data for it. */
 public class MainActivity extends Activity {
@@ -121,6 +126,36 @@ public class MainActivity extends Activity {
                     reply(id, false, String.valueOf(e.getMessage()));
                 } finally { if (c != null) c.disconnect(); }
             }, "orb-get").start();
+        }
+
+        /**
+         * Downloads Dukascopy Nasdaq-100 bars for the given days ("YYYYMMDD,YYYYMMDD,..."), three at a time.
+         * Progress arrives as onNative(id + ":progress", true, "done/total"); the end as onNative(id, true, JSON
+         * {rows: csv text, failed: [days], empty: count}).
+         */
+        @JavascriptInterface
+        public void dukascopy(String id, String days) {
+            new Thread(() -> {
+                String[] ds = days.isEmpty() ? new String[0] : days.split(",");
+                ExecutorService ex = Executors.newFixedThreadPool(3);
+                List<Future<String>> fs = new ArrayList<>();
+                for (String d : ds) fs.add(ex.submit(() -> Duka.day(d)));
+                StringBuilder rows = new StringBuilder();
+                org.json.JSONArray failed = new org.json.JSONArray();
+                int empty = 0;
+                for (int i = 0; i < fs.size(); i++) {
+                    try {
+                        String r = fs.get(i).get();
+                        if (r.isEmpty()) empty++;
+                        rows.append(r);
+                    } catch (Exception e) { failed.put(ds[i]); }
+                    if ((i + 1) % 5 == 0 || i + 1 == fs.size()) reply(id + ":progress", true, (i + 1) + "/" + fs.size());
+                }
+                ex.shutdown();
+                try {
+                    reply(id, true, new JSONObject().put("rows", rows.toString()).put("failed", failed).put("empty", empty).toString());
+                } catch (Exception e) { reply(id, false, String.valueOf(e.getMessage())); }
+            }, "orb-duka").start();
         }
 
         @JavascriptInterface
