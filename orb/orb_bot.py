@@ -139,7 +139,9 @@ class Config:
     reward_risk: float = 2.0
     max_trades_per_day: int = 1
     long_only: bool = False
-    qty: int = 1                    # shares per trade
+    qty: int = 1                    # shares per trade (size_mode "shares")
+    size_mode: str = "shares"       # "shares" = fixed qty, "dollars" = trade_dollars worth of shares
+    trade_dollars: float = 10000.0  # $ put into each trade when size_mode is "dollars"
     slippage: float = 0.0           # backtest only: $ per share lost on entry AND on exit
     # --- opening range breakout ---
     range_minutes: int = 15
@@ -199,8 +201,22 @@ class Config:
             raise ValueError("reward:risk must be above 0")
         if self.qty < 1 or self.max_trades_per_day < 1:
             raise ValueError("qty and max trades must be at least 1")
+        if self.size_mode not in ("shares", "dollars"):
+            raise ValueError("size_mode must be 'shares' or 'dollars'")
+        if self.size_mode == "dollars" and not self.trade_dollars > 0:
+            raise ValueError("the dollar amount per trade must be above 0")
         if self.strategy == "tjr" and not (self.tjr_use_pd or self.tjr_use_pm):
             raise ValueError("pick at least one liquidity source (previous day or premarket)")
+
+    def shares_at(self, price):
+        """Whole shares for one trade entered at `price`."""
+        if self.size_mode == "dollars":
+            return int(self.trade_dollars // price) if price > 0 else 0
+        return self.qty
+
+    def size_text(self):
+        return (f"${self.trade_dollars:,.0f} per trade" if self.size_mode == "dollars"
+                else f"{self.qty} share{'s' if self.qty != 1 else ''} per trade")
 
     def describe(self):
         tail = (f"{self.reward_risk}R target, last entry {self.entry_cutoff}, "
@@ -670,7 +686,8 @@ def backtest(cfg: Config, bars, start: date = None, end: date = None):
                     lv = strat.levels(side, b.o)
                     if lv and b.t < flatten:
                         stop, target, risk = lv
-                        pos = dict(pending, entry=b.o, entry_time=b.t, stop=stop, target=target, risk=risk)
+                        pos = dict(pending, entry=b.o, entry_time=b.t, stop=stop, target=target, risk=risk,
+                                   qty=cfg.shares_at(b.o))
                     pending = None
                 elif b.t >= pending["expires"] or b.t >= flatten:
                     pending = None                                    # limit order expired
@@ -681,7 +698,7 @@ def backtest(cfg: Config, bars, start: date = None, end: date = None):
                         px = max(L, b.o) if side == "short" else min(L, b.o)
                         risk = (stop - px) if side == "short" else (px - stop)
                         if risk > 0:
-                            pos = dict(pending, entry=px, entry_time=b.t, risk=risk)
+                            pos = dict(pending, entry=px, entry_time=b.t, risk=risk, qty=cfg.shares_at(px))
                             limit_fill = True
                         pending = None
                     elif (side == "short" and b.l <= target) or (side == "long" and b.h >= target):
@@ -742,7 +759,8 @@ def close_trade(cfg, pos, exit_px, exit_time, reason):
         "exit": r4(exit_px),
         "reason": reason,
         "r_multiple": round(move / pos["risk"], 3),
-        "pnl": round(move * cfg.qty, 2),
+        "qty": pos.get("qty", cfg.qty),
+        "pnl": round(move * pos.get("qty", cfg.qty), 2),
     }
     if cfg.strategy == "tjr":
         liq = pos.get("liq") or {}
@@ -784,6 +802,22 @@ def stats(trades):
         "pnl": sum(t["pnl"] for t in trades),
         "exits": by_reason,
     })
+    # the same in dollars (depends on the trade size)
+    pl = [t["pnl"] for t in trades]
+    eq, peak, dd = 0.0, 0.0, 0.0
+    for v in pl:
+        eq += v
+        peak = max(peak, eq)
+        dd = max(dd, peak - eq)
+    win_d, loss_d = sum(v for v in pl if v > 0), -sum(v for v in pl if v < 0)
+    out.update({
+        "max_dd_pnl": dd,
+        "avg_pnl": sum(pl) / len(pl),
+        "best_pnl": max(pl), "worst_pnl": min(pl),
+        "gross_win_pnl": win_d, "gross_loss_pnl": loss_d,
+        "too_small": sum(1 for t in trades if not t.get("qty", 1)),
+        "avg_qty": sum(t.get("qty", 0) for t in trades) / len(trades),
+    })
     for name in ("long", "short"):
         g = [t["r_multiple"] for t in trades if t["side"] == name]
         if g:
@@ -813,7 +847,9 @@ def summarize(trades, skipped, n_days, cfg, no_signal=0):
         if name in s:
             g = s[name]
             print(f"  {name.title()}: {g['trades']} trades, {g['win_rate']:.1f}% wins, {g['total_r']:+.2f}R")
-    print(f"P&L at {cfg.qty} share(s)/trade: {s['pnl']:+.2f} (before commissions)")
+    print(f"P&L at {cfg.size_text()}: {s['pnl']:+,.2f}  (max drawdown ${s['max_dd_pnl']:,.2f}, before commissions)")
+    if s.get("too_small"):
+        print(f"  {s['too_small']} trade(s) had $0 P&L: the amount was less than one share")
 
 
 
@@ -1020,7 +1056,7 @@ class PaperTrader:
             return
         self.log(f"Connected to Alpaca PAPER account {acct.get('account_number')} "
                  f"| equity {acct.get('equity')} | {'DRY RUN, no orders' if self.dry_run else 'orders ON'}")
-        self.log(f"Watching {cfg.symbol}, qty {cfg.qty}. {cfg.describe()}")
+        self.log(f"Watching {cfg.symbol}, {cfg.size_text()}. {cfg.describe()}")
 
         current_day, done_today, last_t = None, False, None
         while not self._stop.is_set():
@@ -1169,6 +1205,11 @@ class PaperTrader:
             self.log(f"Signal {sig['side']} ignored: already in a position")
             return self._record(rec, "ignored (already in a position)")
         entry, stop, target = p
+        qty = cfg.shares_at(entry)
+        if qty < 1:
+            self.log(f"Signal {sig['side']} skipped: ${cfg.trade_dollars:,.0f} buys less than one share at {entry:.2f}")
+            return self._record(rec, "skipped (amount is less than one share)")
+        rec["qty"] = qty
         if sig["type"] == "market":
             strat.trades_taken += 1      # limit orders count once they fill, as in the backtest
         self.order_seq += 1
@@ -1176,7 +1217,7 @@ class PaperTrader:
         self.log(f"SIGNAL {kind}{sig['side'].upper()} ({rec['setup']}) at {rec['time']} "
                  f"{'limit ' if kind else 'close '}{entry:.2f} | stop {stop:.2f} | target {target:.2f}"
                  + (f" | gap {sig['fvg_lo']:.2f}-{sig['fvg_hi']:.2f}" if "fvg_lo" in sig else ""))
-        order = {"symbol": cfg.symbol, "qty": str(cfg.qty), "side": "buy" if sig["side"] == "long" else "sell",
+        order = {"symbol": cfg.symbol, "qty": str(qty), "side": "buy" if sig["side"] == "long" else "sell",
                  "time_in_force": "day", "order_class": "bracket",
                  "client_order_id": f"orb-{cfg.symbol}-{strat.day.isoformat()}-{self.order_seq}",
                  "take_profit": {"limit_price": f"{target:.2f}"}, "stop_loss": {"stop_price": f"{stop:.2f}"}}
@@ -1271,6 +1312,8 @@ def build_parser():
     g.add_argument("--max-trades", type=int, default=1, help="max entries per day")
     g.add_argument("--long-only", action="store_true")
     g.add_argument("--qty", type=int, default=1, help="shares per trade")
+    g.add_argument("--dollars", type=float, default=0.0,
+                   help="put this many $ into each trade instead of a fixed --qty")
     g.add_argument("--slippage", type=float, default=0.0, help="backtest: $/share lost per side")
     o = strat.add_argument_group("opening range breakout")
     o.add_argument("--range-minutes", type=int, default=15)
@@ -1315,6 +1358,7 @@ def config_from(a) -> Config:
                  stop_mode=a.stop_mode, reward_risk=a.rr, max_trades_per_day=a.max_trades,
                  max_range_pct=a.max_range_pct, min_range_pct=a.min_range_pct,
                  long_only=a.long_only, qty=a.qty, slippage=a.slippage,
+                 size_mode="dollars" if a.dollars > 0 else "shares", trade_dollars=a.dollars or 10000.0,
                  tjr_tf=a.tjr_tf, tjr_use_pd=not a.tjr_no_prev_day, tjr_use_pm=not a.tjr_no_premarket,
                  tjr_swing=a.tjr_swing, tjr_bos_within=a.tjr_bos_within, tjr_entry=a.tjr_entry,
                  tjr_expiry=a.tjr_expiry, tjr_stop_buffer=a.tjr_stop_buffer)
