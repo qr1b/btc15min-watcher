@@ -9,7 +9,7 @@ Writes two files under orb/data (bundled into the APK):
               It tracks the futures tick for tick (offset by the futures basis), so it
               gives years of history that free futures data does not.
 
-Only regular trading hours are kept: 09:30 to 16:00 New York time, NYSE trading days.
+Bars from 07:00 to 16:00 New York time are kept (covers the 8:00 and the 9:30 opening ranges), NYSE trading days.
 Row format: date(YYYYMMDD, New York),time(HHMM, bar start),open,high,low,close,volume
 Standard library only. A source that fails leaves its file as it was.
 """
@@ -29,7 +29,7 @@ ET = ZoneInfo("America/New_York")
 UTC = dt.timezone.utc
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
-OPEN, CLOSE = 9 * 60 + 30, 16 * 60
+OPEN, CLOSE = 7 * 60, 16 * 60  # window kept, New York time
 DUKA_SYMBOL = "USATECHIDXUSD"
 DUKA_START = dt.date.today() - dt.timedelta(days=366)  # one year of history
 DUKA_BUDGET = float(os.environ.get("DUKA_MINUTES", "15")) * 60  # per run; later runs fetch the rest
@@ -139,7 +139,7 @@ def save(path, rows):
 
 
 def add_bar(buckets, t_utc, o, h, l, c, v):
-    """Adds a 1- or 5-minute bar to its 5-minute regular-hours bucket (New York time)."""
+    """Adds a 1- or 5-minute bar to its 5-minute bucket (New York time) if it falls in the kept window."""
     d = t_utc.astimezone(ET)
     if not trading_day(d.date()):
         return

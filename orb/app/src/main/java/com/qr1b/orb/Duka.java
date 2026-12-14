@@ -17,12 +17,12 @@ import java.util.TreeMap;
 
 /**
  * Downloads one day of Dukascopy 1-minute Nasdaq-100 CFD candles (USATECHIDXUSD) and turns them into
- * 5-minute regular-hours rows "date,time,open,high,low,close,volume" in New York time.
+ * 5-minute rows from 07:00 to 16:00 New York time, "date,time,open,high,low,close,volume" in New York time.
  */
 final class Duka {
     private static final ZoneId NY = ZoneId.of("America/New_York");
     private static final String SYMBOL = "USATECHIDXUSD";
-    private static final int OPEN = 9 * 60 + 30, CLOSE = 16 * 60;
+    private static final int OPEN = 7 * 60, CLOSE = 16 * 60; // window kept, New York time
 
     private Duka() { }
 

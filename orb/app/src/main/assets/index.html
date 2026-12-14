@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
-<title>NQ ORB Backtester</title>
+<title>NQ 8 AM ORB Backtester</title>
 <style>
 :root{--bg:#07090f;--ink:#f3f5fb;--mute:#9aa3b8;--edge:rgba(255,255,255,.12);--glass:rgba(255,255,255,.055);--inner:rgba(255,255,255,.07);--gain:#338ced;--loss:#eb6263;--acc:#8b7bff;--warn:#fbb315;--grid:rgba(255,255,255,.08)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -80,7 +80,7 @@ li{margin:3px 0}
 
 <div class="row between">
   <div>
-    <h1>NQ 15-min ORB Backtester</h1>
+    <h1 id="title">NQ 8 AM ORB Backtester</h1>
     <div class="sub" id="dsSub">Loading data…</div>
   </div>
   <div class="sub" id="ver"></div>
@@ -112,6 +112,7 @@ li{margin:3px 0}
   <details class="card" id="setCard">
     <summary class="row between"><h2 style="margin:0">Strategy settings</h2><span class="sub" id="setSum"></span><span class="caret">›</span></summary>
     <div class="grid" style="margin-top:12px">
+      <label class="f"><span>Range starts at (New York)</span><select id="start"><option value="07:00">7:00 AM</option><option value="08:00">8:00 AM</option><option value="08:30">8:30 AM</option><option value="09:00">9:00 AM</option><option value="09:30">9:30 AM (stock open)</option></select></label>
       <label class="f"><span>Opening range</span><select id="orMin"><option value="5">First 5 min</option><option value="15">First 15 min</option><option value="30">First 30 min</option><option value="60">First 60 min</option></select></label>
       <label class="f"><span>Entry</span><select id="entry"><option value="stop">Stop order at the break</option><option value="close">5-min close beyond range</option></select></label>
       <label class="f"><span>Entry buffer (ticks)</span><input id="buf" type="number" min="0" step="1" inputmode="numeric"></label>
@@ -198,18 +199,18 @@ li{margin:3px 0}
     <div class="hint" id="dlMsg" style="margin-top:6px">Fetches the last 60 days of 5-minute NQ=F bars from Yahoo Finance and adds any new days to what's on this phone.</div>
     <button class="pri" id="dlNdx" style="width:100%;margin-top:14px">Download 1 year of Nasdaq-100 bars</button>
     <div class="bar hide" id="ndxBar"><div></div></div>
-    <div class="hint" id="ndxMsg" style="margin-top:6px">Fetches the past year of 1-minute Nasdaq-100 bars from Dukascopy (about 250 files, a few MB) and keeps the regular-hours 5-minute bars. Tap again later to fill in only the missing days.</div>
+    <div class="hint" id="ndxMsg" style="margin-top:6px">Fetches the past year of 1-minute Nasdaq-100 bars from Dukascopy (about 250 files, a few MB) and keeps 5-minute bars from 7:00 to 16:00 New York. Tap again later to fill in only the missing days.</div>
   </div>
   <div class="card">
     <h2>How the backtest works</h2>
     <ul class="sub">
-      <li><b>Opening range</b>: high and low of the first 15 minutes (by default) after the 9:30 New York open, from 5-minute bars.</li>
+      <li><b>Opening range</b>: high and low from 8:00 to 8:15 AM New York time (by default; 7:00 AM Chicago), from 5-minute futures bars. You can start it at 7:00, 8:30, 9:00 or the 9:30 stock open instead, and make it 5 to 60 minutes long. On the trade chart a thin line marks 9:30.</li>
       <li><b>Entry</b>: a stop order one tick (the buffer) beyond the range high (long) or low (short), or the close of a 5-minute bar beyond it. If the market opens a bar past the level, the fill is at that bar's open.</li>
       <li><b>Stop and target</b>: the risk (R) is entry to stop. The target is a limit order at the chosen multiple of R. Slippage is added to entries, stops and time exits; limit targets fill at their price.</li>
       <li><b>Same-bar rule</b>: inside a 5-minute bar the order of the high and low is unknown. If a bar touches both the stop and the target, the backtest counts the stop (the worse case). Results can only be better than this, not worse.</li>
       <li><b>Exit by time</b>: anything still open is closed at the close of the last bar before the flat-by time (13:00 on half-days).</li>
       <li><b>Costs</b>: commission per contract per round trip, plus slippage. NQ ticks are 0.25 points ($5 on NQ, $0.50 on MNQ).</li>
-      <li><b>Days</b>: regular sessions only (NYSE trading days, 9:30–16:00 New York). Days missing opening-range bars are skipped.</li>
+      <li><b>Days</b>: NYSE trading days, bars from 7:00 to 16:00 New York. Days missing any opening-range bar are skipped.</li>
       <li><b>Sharpe</b>: mean over standard deviation of daily P&amp;L (days with a valid range, traded or not), times √252.</li>
     </ul>
     <p class="hint">This is a historical simulation for research, not trading advice. Past results do not predict future ones.</p>
@@ -220,7 +221,7 @@ li{margin:3px 0}
 
 <script>
 /*ENGINE*/
-const TICK = 0.25, OPEN = 570;
+const TICK = 0.25, OPEN = 480, DATA_FROM = 420; // default range start 8:00; bars kept from 7:00 (New York)
 const CONTRACTS = {NQ: {pv: 20, comm: 4.0}, MNQ: {pv: 2, comm: 1.5}};
 
 /** Parses "date,time,open,high,low,close,volume" rows into a Map date -> Map minute -> bar. */
@@ -258,12 +259,12 @@ function toDays(map) {
 
 /**
  * Runs the opening range breakout over days. P (all prices in index points, times in minutes after midnight New York):
- *  orMin, entry ('stop'|'close'), bufTicks, dir ('both'|'long'|'short'), maxTrades, lastEntry, flat,
+ *  start (minute the range begins, default 8:00), orMin, entry ('stop'|'close'), bufTicks, dir ('both'|'long'|'short'), maxTrades, lastEntry, flat,
  *  stop ('range'|'mid'|'pts'), stopPts, tgtR (0 = none), beR (0 = off), minW, maxW, dows[7] booleans,
  *  pv ($ per point), qty, comm ($ per contract round trip), slipTicks, from, to (YYYYMMDD numbers)
  */
 function backtest(days, P) {
-  const buf = P.bufTicks * TICK, slip = P.slipTicks * TICK, orEnd = OPEN + P.orMin, need = P.orMin / 5;
+  const start = P.start ?? OPEN, buf = P.bufTicks * TICK, slip = P.slipTicks * TICK, orEnd = start + P.orMin, need = P.orMin / 5;
   const trades = [], daily = [];
   let missing = 0, filtered = 0, ambiguous = 0;
   for (const day of days) {
@@ -272,9 +273,9 @@ function backtest(days, P) {
     let hi = -Infinity, lo = Infinity, n = 0, i = 0;
     while (i < bars.length && bars[i].m < orEnd) {
       const b = bars[i++];
-      if (b.m >= OPEN) { if (b.h > hi) hi = b.h; if (b.l < lo) lo = b.l; n++; }
+      if (b.m >= start) { if (b.h > hi) hi = b.h; if (b.l < lo) lo = b.l; n++; }
     }
-    if (n < need || !bars.length || bars[0].m !== OPEN) { missing++; continue; }
+    if (n < need) { missing++; continue; } // every 5-minute bar of the range must be there
     const w = hi - lo;
     if ((P.minW > 0 && w < P.minW) || (P.maxW > 0 && w > P.maxW)) { filtered++; daily.push({d: day.d, ymd: day.ymd, pnl: 0, n: 0}); continue; }
 
@@ -399,7 +400,7 @@ function isTradingDay(ymdStr) {
   return w > 0 && w < 6 && !nyseHolidays(y).has(ymdStr) && !SPECIAL_CLOSED.has(ymdStr);
 }
 
-/** Yahoo chart JSON -> CSV rows (regular hours, finished sessions only). */
+/** Yahoo chart JSON -> CSV rows (7:00 to 16:00 New York, finished sessions only). */
 function yahooToCSV(json, nowMs) {
   const r = JSON.parse(json).chart.result[0];
   const ts = r.timestamp || [], q = r.indicators.quote[0];
@@ -411,7 +412,7 @@ function yahooToCSV(json, nowMs) {
     const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
     if (o == null || h == null || l == null || c == null) continue;
     const p = parts(ts[i] * 1000), d = p.year + p.month + p.day, m = +p.hour * 60 + +p.minute;
-    if (m < OPEN || m >= 960 || m % 5 || !isTradingDay(d)) continue;
+    if (m < DATA_FROM || m >= 960 || m % 5 || !isTradingDay(d)) continue;
     if (d > today || (d === today && nowMin < 975)) continue; // session not finished yet
     const r2 = x => +x.toFixed(2);
     rows.set(d + ',' + p.hour + p.minute, [r2(o), r2(h), r2(l), r2(c), q.volume[i] || 0].join(','));
@@ -424,10 +425,10 @@ function yahooToCSV(json, nowMs) {
 const $ = id => document.getElementById(id);
 const N = window.N;
 const DATASETS = {
-  nq: {name: 'NQ futures', file: 'nq_5m.csv', live: 'nq_live.csv', src: 'CME E-mini Nasdaq-100 futures, continuous front month (Yahoo Finance NQ=F)'},
-  ndx: {name: 'Nasdaq-100, 1 year', file: 'ndx_5m.csv', live: 'ndx_live.csv', src: 'Nasdaq-100 index CFD (Dukascopy USATECHIDXUSD). It moves with NQ futures point for point, offset by the futures premium, so it covers the full year that free futures data (60 days) doesn\'t.'}
+  nq: {name: 'NQ futures', file: 'nq_5m.csv', live: 'nq_ext.csv', src: 'CME E-mini Nasdaq-100 futures, continuous front month (Yahoo Finance NQ=F)'},
+  ndx: {name: 'Nasdaq-100, 1 year', file: 'ndx_5m.csv', live: 'ndx_ext.csv', src: 'Nasdaq-100 index CFD (Dukascopy USATECHIDXUSD). It moves with NQ futures point for point, offset by the futures premium, so it covers the full year that free futures data (60 days) doesn\'t.'}
 };
-const DEFAULTS = {ds: 'nq', range: 'all', from: '', to: '', orMin: 15, entry: 'stop', buf: 1, dir: 'both', maxTrades: 1, lastEntry: '12:00', stop: 'range', stopPts: 20, tgtR: 2, beR: 0, flat: '16:00', minW: 0, maxW: 0, contract: 'NQ', qty: 1, comm: 4, slip: 1, capital: 50000, dows: [false, true, true, true, true, true, false]};
+const DEFAULTS = {ds: 'nq', range: 'all', from: '', to: '', start: '08:00', orMin: 15, entry: 'stop', buf: 1, dir: 'both', maxTrades: 1, lastEntry: '12:00', stop: 'range', stopPts: 20, tgtR: 2, beR: 0, flat: '16:00', minW: 0, maxW: 0, contract: 'NQ', qty: 1, comm: 4, slip: 1, capital: 50000, dows: [false, true, true, true, true, true, false]};
 let S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('orb') || '{}'));
 const cache = {};
 let meta = {};
@@ -459,7 +460,7 @@ function loadDataset(key) {
 }
 
 /* ---------- settings form ---------- */
-const FIELDS = ['orMin', 'entry', 'buf', 'dir', 'maxTrades', 'lastEntry', 'stop', 'stopPts', 'tgtR', 'beR', 'flat', 'minW', 'maxW', 'contract', 'qty', 'comm', 'slip', 'capital'];
+const FIELDS = ['start', 'orMin', 'entry', 'buf', 'dir', 'maxTrades', 'lastEntry', 'stop', 'stopPts', 'tgtR', 'beR', 'flat', 'minW', 'maxW', 'contract', 'qty', 'comm', 'slip', 'capital'];
 const NUMERIC = new Set(['orMin', 'buf', 'maxTrades', 'stopPts', 'tgtR', 'beR', 'minW', 'maxW', 'qty', 'comm', 'slip', 'capital']);
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -469,12 +470,16 @@ function fillForm() {
   $('dows').innerHTML = [1, 2, 3, 4, 5].map(i => `<button class="chip ${S.dows[i] ? 'on' : ''}" data-d="${i}">${DOW[i]}</button>`).join('');
   $('dsChips').innerHTML = Object.entries(DATASETS).map(([k, d]) => `<button class="chip ${S.ds === k ? 'on' : ''}" data-k="${k}">${d.name}</button>`).join('');
   for (const b of $('rangeChips').children) b.classList.toggle('on', b.dataset.r === S.range);
-  $('setSum').textContent = `${S.orMin}m · ${S.tgtR > 0 ? S.tgtR + 'R' : 'no target'} · ${S.contract}`;
+  $('title').textContent = `NQ ${startLabel()} ORB Backtester`;
+  document.title = $('title').textContent;
+  $('setSum').textContent = `${fmtTime(toMin(S.start))} · ${S.orMin}m · ${S.tgtR > 0 ? S.tgtR + 'R' : 'no target'} · ${S.contract}`;
 }
+
+function startLabel() { const m = toMin(S.start); return m % 60 ? fmtTime(m) : (m / 60 > 12 ? m / 60 - 12 + ' PM' : m / 60 + ' AM'); }
 
 function params() {
   const c = CONTRACTS[S.contract];
-  return {orMin: S.orMin, entry: S.entry, bufTicks: S.buf, dir: S.dir, maxTrades: S.maxTrades, lastEntry: toMin(S.lastEntry), flat: toMin(S.flat),
+  return {start: toMin(S.start), orMin: S.orMin, entry: S.entry, bufTicks: S.buf, dir: S.dir, maxTrades: S.maxTrades, lastEntry: toMin(S.lastEntry), flat: toMin(S.flat),
     stop: S.stop, stopPts: S.stopPts, tgtR: S.tgtR, beR: S.beR, minW: S.minW, maxW: S.maxW, dows: S.dows,
     pv: c.pv, qty: S.qty, comm: S.comm, slipTicks: S.slip, from: isoToYmd(S.from), to: isoToYmd(S.to)};
 }
@@ -503,7 +508,7 @@ function bindForm() {
     if (NUMERIC.has(f)) { v = parseFloat(v); if (!isFinite(v) || v < 0) v = DEFAULTS[f]; }
     if (f === 'contract') S.comm = CONTRACTS[v].comm;
     if (f === 'qty' || f === 'capital') v = Math.max(1, Math.round(v));
-    if ((f === 'lastEntry' || f === 'flat') && !/^\d\d:\d\d$/.test(v)) v = DEFAULTS[f];
+    if ((f === 'lastEntry' || f === 'flat' || f === 'start') && !/^\d\d:\d\d$/.test(v)) v = DEFAULTS[f];
     S[f] = v; save(); fillForm(); schedule();
   });
   $('dows').addEventListener('click', e => { const d = e.target.dataset.d; if (!d) return; S.dows[d] = !S.dows[d]; save(); fillForm(); schedule(); });
@@ -536,7 +541,7 @@ function run() {
 function showResults(on) { for (const el of document.querySelectorAll('.needs-data')) el.classList.toggle('hide', !on); }
 
 function validate(P) {
-  const orEnd = OPEN + P.orMin;
+  const orEnd = P.start + P.orMin;
   if (P.lastEntry <= orEnd) return `"No new entries after" must be later than the end of the opening range (${fmtTime(orEnd)}).`;
   if (P.flat <= orEnd) return `"Flat by" must be later than the end of the opening range (${fmtTime(orEnd)}).`;
   if (P.stop === 'pts' && !(P.stopPts > 0)) return 'Set the stop in points.';
@@ -746,25 +751,26 @@ function openTrade(t) {
 
 function dayChart(cv, day, trades) {
   const {ctx, w, h} = setupCanvas(cv);
-  const bars = day.bars.filter(b => b.m < 960);
+  const from = Math.min(last.P.start, 570), bars = day.bars.filter(b => b.m >= from && b.m < 960);
   const t0 = trades[0];
   let lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h));
   for (const t of trades) { lo = Math.min(lo, t.stop0, t.tgt || lo); hi = Math.max(hi, t.stop0, t.tgt || hi); }
   const pad = (hi - lo) * 0.04; lo -= pad; hi += pad;
   const L = 6, R = 52, T = 6, B = 18, pw = w - L - R, ph = h - T - B;
-  const slot = pw / 78, X = m => L + (m - OPEN) / 5 * slot + slot / 2, Y = v => T + (hi - v) / (hi - lo) * ph;
+  const slot = pw / ((960 - from) / 5), X = m => L + (m - from) / 5 * slot + slot / 2, Y = v => T + (hi - v) / (hi - lo) * ph;
   ctx.font = '11px system-ui'; ctx.fillStyle = '#9aa3b8'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   for (const t of niceTicks(lo, hi, 5)) {
     ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(L, Y(t), pw, 1);
     ctx.fillStyle = '#9aa3b8'; ctx.fillText(t.toLocaleString('en-US'), w - R + 4, Y(t));
   }
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  for (const m of [600, 720, 840, 960]) ctx.fillText(fmtTime(m), Math.min(Math.max(X(m) - slot / 2, L + 14), L + pw - 14), h - B + 4);
+  for (const m of [from + 60 - from % 60, 720, 840, 960].filter((v, i, a) => a.indexOf(v) === i && v - from >= 45)) ctx.fillText(fmtTime(m), Math.min(Math.max(X(m) - slot / 2, L + 14), L + pw - 14), h - B + 4);
   // opening range box
-  const orEnd = OPEN + last.P.orMin;
-  ctx.fillStyle = 'rgba(139,123,255,.18)'; ctx.fillRect(L, Y(t0.hi), X(orEnd) - slot / 2 - L, Y(t0.lo) - Y(t0.hi));
+  const orEnd = last.P.start + last.P.orMin, orX = X(last.P.start) - slot / 2;
+  ctx.fillStyle = 'rgba(139,123,255,.18)'; ctx.fillRect(orX, Y(t0.hi), X(orEnd) - slot / 2 - orX, Y(t0.lo) - Y(t0.hi));
+  if (last.P.start < 570) { ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(X(570) - slot / 2, T, 1, ph); }
   ctx.strokeStyle = 'rgba(139,123,255,.8)'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
-  for (const v of [t0.hi, t0.lo]) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(L + pw, Y(v)); ctx.stroke(); }
+  for (const v of [t0.hi, t0.lo]) { ctx.beginPath(); ctx.moveTo(orX, Y(v)); ctx.lineTo(L + pw, Y(v)); ctx.stroke(); }
   // candles
   const bw = Math.max(1.5, slot * 0.62);
   ctx.setLineDash([]);
@@ -801,7 +807,7 @@ function runSweep() {
     const row = [];
     for (const o of SW_OR) {
       const P = Object.assign({}, base, {orMin: o, tgtR: r});
-      if (P.lastEntry <= OPEN + o || P.flat <= OPEN + o) { row.push(null); continue; }
+      if (P.lastEntry <= P.start + o || P.flat <= P.start + o) { row.push(null); continue; }
       const s = summarize(backtest(days, P), S.capital);
       row.push({o, r, net: s.net, pf: s.pf, win: s.winRate, dd: -s.maxDD, exp: s.avgR, n: s.n});
     }
