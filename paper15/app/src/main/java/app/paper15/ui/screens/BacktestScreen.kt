@@ -69,6 +69,7 @@ fun describe(a: AutoConfig): String = buildList {
     add(if (a.timeEnabled) "<=${Fmt.countdown(a.maxSecondsLeft.toLong())}" else "any time")
     add(if (a.cushionEnabled) "${Fmt.usd(a.cushionUsd, 0)} cushion" else "no cushion")
     add(if (a.stopLossEnabled) "${Fmt.money(a.stopLossCc)} stop" else "no stop")
+    if (a.gapEnabled) add("${Fmt.usd(a.gapUsd, 0)} gap exit")
     if (a.takeProfitEnabled) add("${Fmt.money(a.takeProfitCc)} target")
 }.joinToString("  ·  ")
 
@@ -187,10 +188,25 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
             AxisEditor("Minutes left", ui.spec.minutesLeft) { a -> bt.setSpec { it.copy(minutesLeft = a) } }
             AxisEditor("Cushion $ (0 = off)", ui.spec.cushionUsd) { a -> bt.setSpec { it.copy(cushionUsd = a) } }
             AxisEditor("Stop loss $", ui.spec.stopLossUsd) { a -> bt.setSpec { it.copy(stopLossUsd = a) } }
-            Row(Modifier.fillMaxWidth().clickable { bt.setSpec { it.copy(includeNoStop = !it.includeNoStop) } }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Also test with no stop loss", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                app.paper15.ui.components.AppSwitch(ui.spec.includeNoStop) { v -> bt.setSpec { it.copy(includeNoStop = v) } }
+            SwitchLine("Also test with no stop loss", ui.spec.includeNoStop) { v -> bt.setSpec { it.copy(includeNoStop = v) } }
+            SwitchLine("Search gap exit", ui.spec.searchGap) { v -> bt.setSpec { it.copy(searchGap = v) } }
+            if (ui.spec.searchGap) {
+                AxisEditor("Gap exit $", ui.spec.gapUsd) { a -> bt.setSpec { it.copy(gapUsd = a) } }
+                SwitchLine("Also test with no gap exit", ui.spec.includeNoGap) { v -> bt.setSpec { it.copy(includeNoGap = v) } }
             }
+            Spacer(Modifier.height(Space.s))
+            Text("Train / test split", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(Space.s))
+            Segmented(
+                listOf(0.0, 0.2, 0.3, 0.5), ui.spec.holdout,
+                { if (it == 0.0) "Off" else "Test last ${(it * 100).toInt()}%" },
+                { h -> bt.setSpec { it.copy(holdout = h) } }, Modifier.fillMaxWidth(),
+            )
+            Note(
+                if (ui.spec.holdout > 0) "Rules are tuned on the earlier ${(100 - ui.spec.holdout * 100).toInt()}% of markets, then run once on the " +
+                    "latest ${(ui.spec.holdout * 100).toInt()}%, which the search never saw. A setting that only wins on the first part was probably luck."
+                else "No holdout: results are scored on the same markets they were tuned on, so the top rows flatter themselves.",
+            )
             val combos = remember(ui.spec) { ui.spec.grid(AutoConfig()).size }
             Note("$combos combinations")
             if (ui.optimizing) {
@@ -208,16 +224,26 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
             }
             if (ui.rows.isNotEmpty()) {
                 Spacer(Modifier.height(Space.m))
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    val h = MaterialTheme.typography.labelSmall
-                    Cell("ODDS", 1.3f, pal.muted, style = h); Cell("LEFT", 0.8f, pal.muted, style = h); Cell("CUSH", 0.8f, pal.muted, style = h)
-                    Cell("STOP", 0.8f, pal.muted, style = h); Cell("N", 0.6f, pal.muted, TextAlign.End, h)
-                    Cell("NET", 1.2f, pal.muted, TextAlign.End, h); Cell("DD", 1.1f, pal.muted, TextAlign.End, h)
+                val tested = ui.rows.any { it.test != null }
+                if (tested) {
+                    val held = ui.rows.count { it.reliable && it.heldUp }
+                    Text(
+                        "$held of ${ui.rows.count { it.reliable }} settings with 30+ trades made money on both parts.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(Space.s))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Rank by", style = MaterialTheme.typography.bodySmall, color = pal.muted)
+                        Spacer(Modifier.width(Space.m))
+                        Segmented(listOf(false, true), ui.rankByTest, { if (it) "Test result" else "Training result" }, { bt.setRankByTest(it) }, Modifier.weight(1f))
+                    }
+                    if (ui.rankByTest) Note("Picking the best test row re-uses the test days for choosing, which overfits them too. Prefer rows that do well on both.")
                 }
+                Spacer(Modifier.height(Space.s))
                 Hairline()
             }
         }
-        itemsIndexed(ui.rows.take(100)) { i, row -> OptRow(i + 1, row, onApply = { bt.apply(row); vm.toast("Applied to Auto settings") }) }
+        itemsIndexed(ui.sortedRows.take(100)) { i, row -> OptRow(i + 1, row, onApply = { bt.apply(row); vm.toast("Applied to Auto settings") }) }
         item {
             if (ui.rows.isNotEmpty()) Note("Rows under ${OptimizerRow.MIN_TRADES} trades are flagged: too few to tell skill from luck, and the best of many settings on the same data is likely overfit.")
             Spacer(Modifier.height(Space.m))
@@ -240,28 +266,56 @@ private fun AxisEditor(label: String, a: Axis, onChange: (Axis) -> Unit) {
 }
 
 @Composable
+private fun SwitchLine(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!value) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        app.paper15.ui.components.AppSwitch(value, onChange)
+    }
+}
+
+/** Two lines per setting: the rules, then training and test outcomes side by side. */
+@Composable
 private fun OptRow(rank: Int, row: OptimizerRow, onApply: () -> Unit) {
     val pal = P.palette
     val c = row.result.config
-    val s = row.result.stats
-    val dim = if (row.reliable) MaterialTheme.colorScheme.onSurface else pal.muted
-    Column(Modifier.fillMaxWidth().clickable(onClick = onApply).padding(vertical = 10.dp)) {
+    val tr = row.result.stats
+    val te = row.test?.stats
+    val on = MaterialTheme.colorScheme.onSurface
+    val dim = if (row.reliable) on else pal.muted
+    Column(Modifier.fillMaxWidth().clickable(onClick = onApply).padding(vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Cell("${Fmt.pct(c.oddsMin)}-${Fmt.pct(c.oddsMax)}", 1.3f, dim)
-            Cell(Fmt.countdown(c.maxSecondsLeft.toLong()), 0.8f, dim)
-            Cell(if (c.cushionEnabled) "$${c.cushionUsd.toLong()}" else "off", 0.8f, dim)
-            Cell(if (c.stopLossEnabled) "$${c.stopLossCc / CC_PER_DOLLAR}" else "off", 0.8f, dim)
-            Cell("${s.trades}", 0.6f, dim, TextAlign.End)
-            Cell(Fmt.signedMoney(s.netCc), 1.2f, pnlColor(s.netCc, pal.up, pal.down, dim), TextAlign.End)
-            Cell(Fmt.money(s.maxDrawdownCc), 1.1f, dim, TextAlign.End)
+            Text("#$rank", style = MaterialTheme.typography.labelMedium, color = pal.muted, modifier = Modifier.width(36.dp))
+            Text(
+                "${Fmt.pct(c.oddsMin)}-${Fmt.pct(c.oddsMax)}  ·  <=${Fmt.countdown(c.maxSecondsLeft.toLong())}  ·  " +
+                    "cush ${if (c.cushionEnabled) "$" + c.cushionUsd.toLong() else "off"}  ·  " +
+                    "stop ${if (c.stopLossEnabled) "$" + c.stopLossCc / CC_PER_DOLLAR else "off"}  ·  " +
+                    "gap ${if (c.gapEnabled) "$" + c.gapUsd.toLong() else "off"}",
+                style = MaterialTheme.typography.bodySmall, color = dim, modifier = Modifier.weight(1f),
+            )
         }
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("#$rank  ·  win ${"%.0f".format(s.winRate * 100)}%", style = MaterialTheme.typography.labelSmall, color = pal.muted)
-            Spacer(Modifier.width(Space.s))
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.padding(start = 36.dp), verticalAlignment = Alignment.Top) {
+            OutcomeCell(if (te != null) "Train" else "Result", tr.netCc, "${tr.trades} tr · ${"%.0f".format(tr.winRate * 100)}% · DD ${Fmt.money(tr.maxDrawdownCc)}", dim, Modifier.weight(1f))
+            if (te != null) {
+                OutcomeCell("Test", te.netCc, "${te.trades} tr · ${"%.0f".format(te.winRate * 100)}% · DD ${Fmt.money(te.maxDrawdownCc)}", on, Modifier.weight(1f))
+            }
+        }
+        Row(Modifier.padding(start = 36.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (row.heldUp && row.reliable) Tag("Held up", MaterialTheme.colorScheme.primary)
             if (!row.reliable) Tag("Low sample", pal.muted)
             Spacer(Modifier.weight(1f))
             Text("Apply", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
     }
     Hairline()
+}
+
+@Composable
+private fun OutcomeCell(label: String, net: Cc, detail: String, base: androidx.compose.ui.graphics.Color, modifier: Modifier) {
+    val pal = P.palette
+    Column(modifier) {
+        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = pal.muted)
+        Text(Fmt.signedMoney(net), style = MaterialTheme.typography.titleSmall, color = pnlColor(net, pal.up, pal.down, base))
+        Text(detail, style = MaterialTheme.typography.labelSmall, color = pal.muted)
+    }
 }

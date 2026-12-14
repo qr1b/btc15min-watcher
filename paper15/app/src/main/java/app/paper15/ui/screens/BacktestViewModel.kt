@@ -36,7 +36,12 @@ data class BacktestUi(
     val optProgress: Pair<Int, Int>? = null,
     val rows: List<OptimizerRow> = emptyList(),
     val cachedMarkets: Int = 0,
-)
+    /** Rank optimizer rows by the training part (default) or the held-out test part. */
+    val rankByTest: Boolean = false,
+) {
+    val sortedRows: List<OptimizerRow>
+        get() = if (rankByTest) rows.sortedByDescending { it.test?.stats?.netCc ?: Long.MIN_VALUE } else rows
+}
 
 class BacktestViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as Paper15App).container
@@ -52,6 +57,7 @@ class BacktestViewModel(app: Application) : AndroidViewModel(app) {
     fun setRange(r: RangeChoice) = _ui.update { it.copy(range = r) }
     fun setCustom(from: Long, to: Long) = _ui.update { it.copy(range = RangeChoice.CUSTOM, customFrom = from, customTo = to) }
     fun setSpec(f: (OptimizerSpec) -> OptimizerSpec) = _ui.update { it.copy(spec = f(it.spec)) }
+    fun setRankByTest(v: Boolean) = _ui.update { it.copy(rankByTest = v) }
 
     private fun window(): LongRange {
         val u = _ui.value
@@ -130,6 +136,7 @@ class BacktestViewModel(app: Application) : AndroidViewModel(app) {
                 timeEnabled = true, maxSecondsLeft = r.maxSecondsLeft,
                 cushionEnabled = r.cushionEnabled, cushionUsd = r.cushionUsd,
                 stopLossEnabled = r.stopLossEnabled, stopLossCc = r.stopLossCc,
+                gapEnabled = r.gapEnabled, gapUsd = r.gapUsd,
             )
         }
     }

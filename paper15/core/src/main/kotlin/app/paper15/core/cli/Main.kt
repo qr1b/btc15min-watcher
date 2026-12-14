@@ -4,7 +4,11 @@ import app.paper15.core.AutoConfig
 import app.paper15.core.CC_PER_DOLLAR
 import app.paper15.core.FeeModel
 import app.paper15.core.Fmt
+import app.paper15.core.backtest.Axis
 import app.paper15.core.backtest.BacktestResult
+import app.paper15.core.backtest.Optimizer
+import app.paper15.core.backtest.OptimizerRow
+import app.paper15.core.backtest.OptimizerSpec
 import app.paper15.core.backtest.Backtester
 import app.paper15.core.backtest.HistoryLoader
 import app.paper15.core.backtest.MemoryHistoryCache
@@ -22,6 +26,7 @@ fun main(args: Array<String>) = runBlocking {
     when (args.firstOrNull() ?: "live") {
         "live" -> live()
         "backtest" -> backtest(args.getOrNull(1)?.toLongOrNull() ?: 7)
+        "optimize" -> optimize(args.getOrNull(1)?.toLongOrNull() ?: 30, args.getOrNull(2)?.toDoubleOrNull() ?: 0.3)
         else -> println("usage: live | backtest [days]")
     }
 }
@@ -77,6 +82,77 @@ private suspend fun backtest(days: Long) {
     report("85-90% / <=4:00 / \$40 cushion / \$20 stop", bt.run(markets, base, start))
     report("85-90% / <=4:00 / \$40 cushion / no stop", bt.run(markets, base.copy(stopLossEnabled = false), start))
 }
+
+/** Wide grid search with a chronological holdout; prints what holds up on unseen days. */
+private suspend fun optimize(days: Long, holdout: Double) {
+    val k = KalshiApi()
+    val fees = k.series().feeModel(FeeModel.PRECISION_DIRECT)
+    val to = Instant.now().epochSecond
+    val t0 = System.currentTimeMillis()
+    val markets = HistoryLoader(k, CoinbaseApi(), MemoryHistoryCache()).load(to - days * 86_400, to)
+    val split = Optimizer.split(markets, holdout)
+    println("loaded ${markets.size} markets in ${(System.currentTimeMillis() - t0) / 1000}s")
+    println("train ${split.train.size} markets ${day(split.train.first().closeTs)} .. ${day(split.train.last().closeTs)}")
+    println("test  ${split.test.size} markets ${day(split.test.first().closeTs)} .. ${day(split.test.last().closeTs)}")
+
+    val base = AutoConfig(sizeDollarsCc = 50 * CC_PER_DOLLAR, maxEntriesPerMarket = 1)
+    val spec = OptimizerSpec(
+        oddsMinPct = Axis(70.0, 90.0, 5.0),
+        oddsMaxPct = Axis(89.0, 99.0, 5.0),
+        minutesLeft = Axis(1.0, 9.0, 2.0),
+        cushionUsd = Axis(0.0, 80.0, 20.0),
+        stopLossUsd = Axis(10.0, 30.0, 10.0), includeNoStop = true,
+        gapUsd = Axis(0.0, 30.0, 10.0), searchGap = true, includeNoGap = true,
+        holdout = holdout,
+    )
+    val t1 = System.currentTimeMillis()
+    var last = 0
+    val rows = Optimizer(fees).run(markets, spec, base, 1000 * CC_PER_DOLLAR) { d, t ->
+        val pct = d * 10 / t
+        if (pct > last) { last = pct; println("  .. ${pct * 10}% ($d/$t)") }
+    }
+    println("searched ${rows.size} combinations in ${(System.currentTimeMillis() - t1) / 1000}s")
+
+    fun line(r: OptimizerRow): String {
+        val c = r.result.config
+        val tr = r.result.stats
+        val te = r.test?.stats
+        val rules = "${Fmt.pct(c.oddsMin)}-${Fmt.pct(c.oddsMax)} <=${Fmt.countdown(c.maxSecondsLeft.toLong())} " +
+            "cush ${if (c.cushionEnabled) "$" + c.cushionUsd.toLong() else "off"} " +
+            "stop ${if (c.stopLossEnabled) "$" + c.stopLossCc / CC_PER_DOLLAR else "off"} " +
+            "gap ${if (c.gapEnabled) "$" + c.gapUsd.toLong() else "off"}"
+        return "%-52s train %4d tr %5.1f%% %10s | test %3d tr %5.1f%% %10s dd %s".format(
+            rules, tr.trades, tr.winRate * 100, Fmt.signedMoney(tr.netCc),
+            te?.trades ?: 0, (te?.winRate ?: 0.0) * 100, te?.let { Fmt.signedMoney(it.netCc) } ?: "-", te?.let { Fmt.money(it.maxDrawdownCc) } ?: "-",
+        )
+    }
+    val reliable = rows.filter { it.reliable }
+    println()
+    println("== Top 15 by TRAIN net (min 30 train trades) and how they did on the held-out days")
+    reliable.take(15).forEach { println(line(it)) }
+    val heldUp = reliable.filter { it.heldUp }
+    println()
+    println("${heldUp.size} of ${reliable.size} reliable settings made money on both parts (test >= ${OptimizerRow.MIN_TEST_TRADES} trades)")
+    val top50 = reliable.take(50)
+    println("of the top 50 by train, ${top50.count { (it.test?.stats?.netCc ?: 0) > 0 }} were profitable on test; " +
+        "median test net ${Fmt.signedMoney(top50.mapNotNull { it.test?.stats?.netCc }.sorted().let { if (it.isEmpty()) 0 else it[it.size / 2] })}")
+    println()
+    println("== Robust candidates: profitable on both, ranked by the WORSE of train/test per trade")
+    heldUp.sortedByDescending { minOf(it.result.stats.netCc / it.result.stats.trades, it.test!!.stats.netCc / it.test.stats.trades) }
+        .take(10).forEach { println(line(it)) }
+    println()
+    println("== Baseline 85-90% <=4:00 \$40 cushion (same split)")
+    val bt = Backtester(fees)
+    for ((name, cfg) in listOf(
+        "\$20 stop" to base.copy(stopLossEnabled = true, stopLossCc = 20 * CC_PER_DOLLAR),
+        "no stop" to base.copy(stopLossEnabled = false),
+    )) {
+        val r = OptimizerRow(bt.run(split.train, cfg, 1000 * CC_PER_DOLLAR), bt.run(split.test, cfg, 1000 * CC_PER_DOLLAR))
+        println("baseline $name: " + line(r))
+    }
+}
+
+private fun day(ts: Long) = Instant.ofEpochSecond(ts).toString().take(16)
 
 private fun report(name: String, r: BacktestResult) {
     val s = r.stats

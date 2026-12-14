@@ -19,6 +19,8 @@ class RuleEngineTest {
 
     private fun buy(d: EntryDecision) = d as? EntryDecision.Buy
 
+    private fun at(q: Quote, btc: Double? = null) = MarketSnapshot("T", 0, 100, 100_000.0, q, btc)
+
     @Test fun `all rules off buys the favourite at the ask`() {
         val d = buy(engine.evaluateEntry(snap(860, 870), allOff, 0, cash))!!
         assertEquals(Side.UP, d.side)
@@ -78,21 +80,21 @@ class RuleEngineTest {
         val cost = 100L * 870 * CC_PER_MILLI + fees.buyFee(100, 870) // $87.7917
         val pos = OpenPosition(Side.UP, 100, cost)
         // bid 68c: 68 - fee(100@68)=1.5232 -> 66.4768 - 87.7917 = -21.3149 -> sell
-        val d = engine.evaluateExit(pos, Quote.fromYes(680, 700), c)
+        val d = engine.evaluateExit(pos, at(Quote.fromYes(680, 700)), c)
         assertTrue(d is ExitDecision.Sell && d.reason == ExitReason.STOP_LOSS && d.price == 680)
         // bid 70c: 70 - 1.47 - 87.7917 = -19.2617 -> hold
-        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, Quote.fromYes(700, 710), c))
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, at(Quote.fromYes(700, 710)), c))
         // rule off -> hold even on a big loss
-        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, Quote.fromYes(100, 110), allOff))
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, at(Quote.fromYes(100, 110)), allOff))
         // no bid -> cannot sell
-        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, Quote.fromYes(null, 710), c))
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, at(Quote.fromYes(null, 710)), c))
     }
 
     @Test fun `stop loss on a Down position marks at the no bid`() {
         val c = allOff.copy(stopLossEnabled = true, stopLossCc = 5 * CC_PER_DOLLAR)
         val pos = OpenPosition(Side.DOWN, 50, 50L * 880 * CC_PER_MILLI + fees.buyFee(50, 880))
         // yes ask 25c -> no bid 75c: 37.5 - fee - 44.37 < -5
-        val d = engine.evaluateExit(pos, Quote.fromYes(240, 250), c)
+        val d = engine.evaluateExit(pos, at(Quote.fromYes(240, 250)), c)
         assertTrue(d is ExitDecision.Sell && d.price == 750)
     }
 
@@ -100,9 +102,9 @@ class RuleEngineTest {
         val c = allOff.copy(takeProfitEnabled = true, takeProfitCc = 5 * CC_PER_DOLLAR)
         val pos = OpenPosition(Side.UP, 100, 100L * 870 * CC_PER_MILLI + fees.buyFee(100, 870))
         // bid 94c: 94 - 0.3948 - 87.7917 = 5.8135 -> sell
-        val d = engine.evaluateExit(pos, Quote.fromYes(940, 950), c)
+        val d = engine.evaluateExit(pos, at(Quote.fromYes(940, 950)), c)
         assertTrue(d is ExitDecision.Sell && d.reason == ExitReason.TAKE_PROFIT)
-        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, Quote.fromYes(920, 930), c))
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, at(Quote.fromYes(920, 930)), c))
     }
 }
 
@@ -120,5 +122,43 @@ class ChecklistTest {
         assertEquals(listOf(true, false, true), c2.checks.map { it.ok })
         assertTrue(engine.evaluateEntry(late, cfg, 0, 1_000 * CC_PER_DOLLAR) is EntryDecision.Wait)
         assertEquals(1, engine.checklist(s, cfg.copy(oddsEnabled = false, timeEnabled = false)).checks.size)
+    }
+}
+
+class GapExitTest {
+    private val fees = FeeModel()
+    private val engine = RuleEngine(fees)
+    private val cfg = AutoConfig(stopLossEnabled = false, gapEnabled = true, gapUsd = 10.0)
+    private fun at(btc: Double?, yesBid: Int = 800, yesAsk: Int = 810) =
+        MarketSnapshot("T", 0, 100, 100_000.0, Quote.fromYes(yesBid, yesAsk), btc)
+
+    private val up = OpenPosition(Side.UP, 50, 50L * 870 * CC_PER_MILLI + fees.buyFee(50, 870))
+    private val down = OpenPosition(Side.DOWN, 50, 50L * 870 * CC_PER_MILLI + fees.buyFee(50, 870))
+
+    @Test fun `up position exits when BTC falls back within the gap`() {
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(up, at(100_010.01), cfg))
+        val d = engine.evaluateExit(up, at(100_010.0), cfg)
+        assertTrue(d is ExitDecision.Sell && d.reason == ExitReason.GAP && d.price == 800)
+        assertTrue(engine.evaluateExit(up, at(99_950.0), cfg) is ExitDecision.Sell) // crossed the line
+    }
+
+    @Test fun `down position mirrors it below the strike`() {
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(down, at(99_980.0, 180, 190), cfg))
+        val d = engine.evaluateExit(down, at(99_995.0, 180, 190), cfg)
+        assertTrue(d is ExitDecision.Sell && d.reason == ExitReason.GAP && d.price == 810) // no bid = 1 - yes ask (19c)
+    }
+
+    @Test fun `zero gap sells only on a cross, and off or no BTC holds`() {
+        val zero = cfg.copy(gapUsd = 0.0)
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(up, at(100_000.5), zero))
+        assertTrue(engine.evaluateExit(up, at(100_000.0), zero) is ExitDecision.Sell)
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(up, at(99_000.0), cfg.copy(gapEnabled = false)))
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(up, at(null), cfg))
+    }
+
+    @Test fun `stop loss is checked before the gap`() {
+        val both = cfg.copy(stopLossEnabled = true, stopLossCc = 5 * CC_PER_DOLLAR)
+        val d = engine.evaluateExit(up, at(99_990.0, 500, 510), both)
+        assertTrue(d is ExitDecision.Sell && d.reason == ExitReason.STOP_LOSS)
     }
 }

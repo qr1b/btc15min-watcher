@@ -94,7 +94,7 @@ class BacktestTest {
         val spec = OptimizerSpec(
             oddsMinPct = Axis(85.0, 85.0, 1.0), oddsMaxPct = Axis(90.0, 90.0, 1.0),
             minutesLeft = Axis(4.0, 4.0, 1.0), cushionUsd = Axis(40.0, 40.0, 1.0),
-            stopLossUsd = Axis(20.0, 20.0, 1.0), includeNoStop = true,
+            stopLossUsd = Axis(20.0, 20.0, 1.0), includeNoStop = true, searchGap = false, holdout = 0.0,
         )
         var progress = 0
         val rows = Optimizer(fees).run(listOf(win, lose, skip), spec, cfg, start) { d, _ -> progress = d }
@@ -103,6 +103,38 @@ class BacktestTest {
         assertTrue(rows[0].result.stats.netCc >= rows[1].result.stats.netCc)
         assertTrue(rows[0].result.config.stopLossEnabled) // stop saves money on the loser
         assertTrue(rows.none { it.reliable })
+    }
+
+    @Test fun `gap exit in replay sells when BTC comes back toward the strike`() {
+        // Enters at bar 11 with BTC +50; at bar 12 BTC is only +5 above -> gap exit at the 70c bid.
+        val m = market(
+            3, 100_000.0, Side.DOWN,
+            flat(10, 600 to 610) + listOf(870 to 880, 700 to 710, 400 to 410, 300 to 310, 100 to 110),
+            List(11) { 100_050.0 } + listOf(100_005.0, 99_990.0, 99_980.0, 99_970.0),
+        )
+        val r = bt.run(listOf(m), cfg.copy(gapEnabled = true, gapUsd = 10.0), start)
+        val t = r.trades.single()
+        assertEquals(ExitReason.GAP, t.exitReason)
+        assertEquals(700, t.exitPrice)
+    }
+
+    @Test fun `holdout splits chronologically and scores both parts`() = runBlocking {
+        val ms = (0 until 10).map { i -> if (i % 2 == 0) win.copy(ticker = "W$i", openTs = i * 900L, closeTs = i * 900L + 900, bars = win.bars.map { it.copy(endTs = i * 900L + (it.endTs - win.openTs)) }) else skip.copy(ticker = "S$i", openTs = i * 900L, closeTs = i * 900L + 900, bars = skip.bars.map { it.copy(endTs = i * 900L + (it.endTs - skip.openTs)) }) }
+        val split = Optimizer.split(ms.shuffled(), 0.3)
+        assertEquals(7, split.train.size)
+        assertEquals(3, split.test.size)
+        assertTrue(split.train.maxOf { it.closeTs } < split.test.minOf { it.closeTs })
+        val spec = OptimizerSpec(
+            oddsMinPct = Axis(85.0, 85.0, 1.0), oddsMaxPct = Axis(90.0, 90.0, 1.0), minutesLeft = Axis(4.0, 4.0, 1.0),
+            cushionUsd = Axis(40.0, 40.0, 1.0), stopLossUsd = Axis(20.0, 20.0, 1.0), includeNoStop = false,
+            searchGap = true, gapUsd = Axis(0.0, 10.0, 10.0), includeNoGap = true, holdout = 0.3,
+        )
+        val rows = Optimizer(fees).run(ms, spec, cfg, start)
+        assertEquals(3, rows.size) // gap 0, gap 10, no gap
+        val row = rows.first()
+        assertEquals(4, row.result.stats.trades) // W0 W2 W4 W6 in train
+        assertEquals(1, row.test!!.stats.trades) // W8 in test
+        assertEquals(null, Optimizer(fees).run(ms, spec.copy(holdout = 0.0), cfg, start).first().test)
     }
 
     @Test fun `quote from candles derives No as one minus Yes`() {

@@ -70,6 +70,8 @@ class SettingsStore(ctx: Context) {
                 stopLossCc = p.getLong("a.stopLossCc", a.stopLossCc),
                 takeProfitEnabled = p.getBoolean("a.takeProfitEnabled", a.takeProfitEnabled),
                 takeProfitCc = p.getLong("a.takeProfitCc", a.takeProfitCc),
+                gapEnabled = p.getBoolean("a.gapEnabled", a.gapEnabled),
+                gapUsd = p.getFloat("a.gapUsd", a.gapUsd.toFloat()).toDouble(),
             ),
         )
     }
@@ -100,6 +102,8 @@ class SettingsStore(ctx: Context) {
             .putLong("a.stopLossCc", a.stopLossCc)
             .putBoolean("a.takeProfitEnabled", a.takeProfitEnabled)
             .putLong("a.takeProfitCc", a.takeProfitCc)
+            .putBoolean("a.gapEnabled", a.gapEnabled)
+            .putFloat("a.gapUsd", a.gapUsd.toFloat())
             .apply()
     }
 

@@ -247,7 +247,7 @@ class TradingCore(
             val open = lots.filter { it.isOpen && it.auto && it.sideEnum == side }
             if (open.isEmpty()) continue
             val pos = OpenPosition(side, open.sumOf { it.contracts }, open.sumOf { it.costCc })
-            val d = engine.evaluateExit(pos, snap.quote, cfg)
+            val d = engine.evaluateExit(pos, snap, cfg)
             if (d is ExitDecision.Sell) {
                 val pnl = closeLots(open, d.price, d.fee, d.reason)
                 val msg = "${d.reason.label}: sold ${pos.contracts} ${side.label} at ${Fmt.pct(d.price)}, ${Fmt.signedMoney(pnl)}"

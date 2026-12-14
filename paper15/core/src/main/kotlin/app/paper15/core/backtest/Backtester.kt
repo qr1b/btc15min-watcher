@@ -68,7 +68,7 @@ class Backtester(private val fees: FeeModel) {
                     val sideLots = lots.filter { it.side == side }
                     if (sideLots.isEmpty()) continue
                     val pos = OpenPosition(side, sideLots.sumOf { it.contracts }, sideLots.sumOf { it.costCc })
-                    val d = engine.evaluateExit(pos, snap.quote, cfg)
+                    val d = engine.evaluateExit(pos, snap, cfg)
                     if (d is ExitDecision.Sell) {
                         cash += closeLots(sideLots, d.price, d.fee, bar.endTs, d.reason, m.ticker, trades)
                         lots.removeAll(sideLots.toSet())

@@ -213,6 +213,12 @@ fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest
             if (a.stopLossEnabled) NumberField(a.stopLossCc / CC_PER_DOLLAR.toDouble(), { v -> vm.updateAuto { it.copy(stopLossCc = Units.dollarsToCc(v)) } }, Modifier.fillMaxWidth(), prefix = "$", decimals = 2)
         }
         RuleRow(
+            "Gap exit", "Sell at the bid when BTC comes back within \$X of the price to beat on your side (\$0 = when it crosses)",
+            a.gapEnabled, { v -> vm.updateAuto { it.copy(gapEnabled = v) } },
+        ) {
+            if (a.gapEnabled) NumberField(a.gapUsd, { v -> vm.updateAuto { it.copy(gapUsd = v) } }, Modifier.fillMaxWidth(), prefix = "$", decimals = 2)
+        }
+        RuleRow(
             "Take profit", "Sell at the bid when the gain, after the exit fee, reaches \$X",
             a.takeProfitEnabled, { v -> vm.updateAuto { it.copy(takeProfitEnabled = v) } },
         ) {

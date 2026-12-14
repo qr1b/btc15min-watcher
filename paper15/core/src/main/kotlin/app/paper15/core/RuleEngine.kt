@@ -22,6 +22,9 @@ data class AutoConfig(
     val stopLossCc: Cc = 20 * CC_PER_DOLLAR,
     val takeProfitEnabled: Boolean = false,
     val takeProfitCc: Cc = 10 * CC_PER_DOLLAR,
+    /** Gap exit: sell when BTC comes back within $X of the price to beat on our side. */
+    val gapEnabled: Boolean = false,
+    val gapUsd: Double = 10.0,
 )
 
 sealed interface EntryDecision {
@@ -33,7 +36,7 @@ sealed interface EntryDecision {
 }
 
 enum class ExitReason(val label: String) {
-    STOP_LOSS("Stop loss"), TAKE_PROFIT("Take profit"), MANUAL("Sold"), SETTLED("Settled")
+    STOP_LOSS("Stop loss"), GAP("Gap exit"), TAKE_PROFIT("Take profit"), MANUAL("Sold"), SETTLED("Settled")
 }
 
 sealed interface ExitDecision {
@@ -148,12 +151,24 @@ class RuleEngine(private val fees: FeeModel) {
     fun markToBid(pos: OpenPosition, bid: Milli): Cc =
         pos.contracts.toLong() * bid * CC_PER_MILLI - fees.sellFee(pos.contracts, bid) - pos.costCc
 
-    fun evaluateExit(pos: OpenPosition, quote: Quote, cfg: AutoConfig): ExitDecision {
+    /**
+     * Exit rules, checked in order: stop loss, gap exit, take profit. All sell at the bid.
+     * The gap exit needs a BTC price; without one it holds.
+     */
+    fun evaluateExit(pos: OpenPosition, s: MarketSnapshot, cfg: AutoConfig): ExitDecision {
         if (pos.contracts <= 0) return ExitDecision.Hold
-        val bid = quote.bid(pos.side) ?: return ExitDecision.Hold
+        val bid = s.quote.bid(pos.side) ?: return ExitDecision.Hold
         val pnl = markToBid(pos, bid)
         val fee = fees.sellFee(pos.contracts, bid)
         if (cfg.stopLossEnabled && pnl <= -cfg.stopLossCc) return ExitDecision.Sell(ExitReason.STOP_LOSS, bid, fee, pnl)
+        if (cfg.gapEnabled) {
+            val btc = s.btc
+            if (btc != null) {
+                // Distance on our side of the line: positive = still winning.
+                val lead = if (pos.side == Side.UP) btc - s.strike else s.strike - btc
+                if (lead <= cfg.gapUsd) return ExitDecision.Sell(ExitReason.GAP, bid, fee, pnl)
+            }
+        }
         if (cfg.takeProfitEnabled && pnl >= cfg.takeProfitCc) return ExitDecision.Sell(ExitReason.TAKE_PROFIT, bid, fee, pnl)
         return ExitDecision.Hold
     }

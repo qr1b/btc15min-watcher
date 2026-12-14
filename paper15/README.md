@@ -76,7 +76,11 @@ as soon as Kalshi publishes. Then it rolls to the next market automatically.
 Odds range (side's ask between min and max, inclusive), time left (≤ m:ss), cushion (BTC ≥ strike + X for
 Up, ≤ strike − X for Down), size in dollars (fees included) or contracts, max entries per market, side
 (Winning = whichever side the market prices higher, Up only, Down only), stop loss and take profit (on the
-bot's own position, marked at the bid after the exit fee). Manual positions are never auto-closed.
+bot's own position, marked at the bid after the exit fee), and a **gap exit**: sell at the bid when BTC comes
+back within $X of the price to beat on the position's side (Up: BTC − strike ≤ X; Down: strike − BTC ≤ X;
+$0 = sell when it crosses). Exits are checked in the order stop loss, gap, take profit. Manual positions
+are never auto-closed. The Auto tab also shows a live checklist of each entry rule, computed by the same
+`RuleEngine.checklist` the bot uses.
 
 ## Backtest and optimizer
 
@@ -89,9 +93,16 @@ Replay uses the **same** `RuleEngine`, fill model, fee model and ledger math as 
 Results: trades, win rate, net profit, ROI, max drawdown, average win and loss, break-even win rate for the
 average entry price (entry price + fee per contract), equity curve and trade list.
 
-The optimizer grid-searches odds min/max, minutes left, cushion and stop loss (including off) off the main
-thread with a progress bar. It ranks results by net profit with trade count and drawdown, and flags rows under 30 trades as
-unreliable or likely overfit. Tap a row to apply it to the Auto settings.
+The optimizer grid-searches odds min/max, minutes left, cushion, stop loss (including off) and gap exit
+(including off), in parallel across CPU cores, off the main thread with a progress bar. It ranks results by
+net profit with trade count and drawdown, and flags rows under 30 trades as unreliable or likely overfit.
+Tap a row to apply it to the Auto settings.
+
+**Train / test split.** Optionally hold out the latest 20%, 30% or 50% of the markets in the range. Every
+setting is tuned on the earlier part and then run once on the held-out part, which the search never saw.
+Each row shows both results, and rows that made money on both (with 30+ training and 10+ test trades) are
+tagged **Held up**. You can rank by the test result, but that re-uses the test days for choosing, so prefer
+settings that do well on both.
 
 **Limitations** (also shown in the app): one decision per minute at candle-close quotes, so moves
 inside a minute are missed, including a gap through a stop level. That is why the average stopped loss below is larger than

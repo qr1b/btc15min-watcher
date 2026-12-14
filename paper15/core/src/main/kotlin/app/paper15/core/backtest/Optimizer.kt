@@ -4,6 +4,11 @@ import app.paper15.core.AutoConfig
 import app.paper15.core.Cc
 import app.paper15.core.FeeModel
 import app.paper15.core.Milli
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -28,14 +33,22 @@ data class OptimizerSpec(
     val cushionUsd: Axis = Axis(0.0, 60.0, 20.0),
     val stopLossUsd: Axis = Axis(10.0, 30.0, 10.0),
     val includeNoStop: Boolean = true,
+    /** Gap exit levels to try ($ from the price to beat). */
+    val gapUsd: Axis = Axis(0.0, 20.0, 10.0),
+    val searchGap: Boolean = true,
+    val includeNoGap: Boolean = true,
+    /** Share of the date range (latest markets) held out for testing; 0 = no split. */
+    val holdout: Double = 0.3,
 ) {
     /** All combinations, skipping min >= max odds. Stop loss null means "off". */
     fun grid(base: AutoConfig): List<AutoConfig> {
         val stops: List<Double?> = stopLossUsd.values().map { it as Double? } + if (includeNoStop) listOf(null) else emptyList()
+        val gaps: List<Double?> = (if (searchGap) gapUsd.values().map { it as Double? } else emptyList()) +
+            if (includeNoGap || !searchGap) listOf(null) else emptyList()
         val out = ArrayList<AutoConfig>()
         for (lo in oddsMinPct.values()) for (hi in oddsMaxPct.values()) {
             if (lo >= hi) continue
-            for (mins in minutesLeft.values()) for (cush in cushionUsd.values()) for (stop in stops) {
+            for (mins in minutesLeft.values()) for (cush in cushionUsd.values()) for (stop in stops) for (gap in gaps) {
                 out += base.copy(
                     oddsEnabled = true,
                     oddsMin = pctMilli(lo),
@@ -46,6 +59,8 @@ data class OptimizerSpec(
                     cushionUsd = cush,
                     stopLossEnabled = stop != null,
                     stopLossCc = ((stop ?: 0.0) * 10_000).toLong(),
+                    gapEnabled = gap != null,
+                    gapUsd = gap ?: base.gapUsd,
                 )
             }
         }
@@ -55,13 +70,24 @@ data class OptimizerSpec(
     private fun pctMilli(p: Double): Milli = Math.round(p * 10).toInt()
 }
 
-data class OptimizerRow(val result: BacktestResult) {
+/**
+ * One grid point. [result] is the run on the training part (or the whole range when there
+ * is no holdout); [test] is the same rules on the held-out later markets, never seen
+ * while choosing.
+ */
+data class OptimizerRow(val result: BacktestResult, val test: BacktestResult? = null) {
     val reliable: Boolean get() = result.stats.trades >= MIN_TRADES
+
+    /** Made money on both parts with a usable test sample. */
+    val heldUp: Boolean get() = test != null && result.stats.netCc > 0 && test.stats.netCc > 0 && test.stats.trades >= MIN_TEST_TRADES
 
     companion object {
         const val MIN_TRADES = 30
+        const val MIN_TEST_TRADES = 10
     }
 }
+
+data class Split(val train: List<HistMarket>, val test: List<HistMarket>)
 
 class Optimizer(fees: FeeModel) {
     private val backtester = Backtester(fees)
@@ -74,12 +100,36 @@ class Optimizer(fees: FeeModel) {
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): List<OptimizerRow> {
         val grid = spec.grid(base)
-        val rows = ArrayList<OptimizerRow>(grid.size)
-        grid.forEachIndexed { i, cfg ->
-            currentCoroutineContext().ensureActive()
-            rows += OptimizerRow(backtester.run(markets, cfg, startingCashCc))
-            if (i % 8 == 0 || i == grid.lastIndex) onProgress(i + 1, grid.size)
+        val (train, test) = split(markets, spec.holdout)
+        val done = AtomicInteger(0)
+        // Each grid point is independent: spread them over the CPU cores.
+        val workers = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
+        val rows = coroutineScope {
+            grid.chunked(maxOf(1, (grid.size + workers - 1) / workers)).map { part ->
+                async(Dispatchers.Default) {
+                    part.map { cfg ->
+                        currentCoroutineContext().ensureActive()
+                        val row = OptimizerRow(
+                            backtester.run(train, cfg, startingCashCc),
+                            if (test.isEmpty()) null else backtester.run(test, cfg, startingCashCc),
+                        )
+                        val d = done.incrementAndGet()
+                        if (d % 16 == 0 || d == grid.size) onProgress(d, grid.size)
+                        row
+                    }
+                }
+            }.awaitAll().flatten()
         }
         return rows.sortedByDescending { it.result.stats.netCc }
+    }
+
+    companion object {
+        /** Chronological split: the latest [holdout] share of markets becomes the test set. */
+        fun split(markets: List<HistMarket>, holdout: Double): Split {
+            val sorted = markets.sortedBy { it.closeTs }
+            if (holdout <= 0.0 || sorted.size < 4) return Split(sorted, emptyList())
+            val cut = (sorted.size * (1 - holdout)).toInt().coerceIn(1, sorted.size - 1)
+            return Split(sorted.subList(0, cut), sorted.subList(cut, sorted.size))
+        }
     }
 }
