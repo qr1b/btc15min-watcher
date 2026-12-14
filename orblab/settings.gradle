@@ -1,0 +1,2 @@
+rootProject.name = 'orb-strategy-lab'
+include ':app'

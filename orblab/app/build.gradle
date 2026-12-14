@@ -1,0 +1,58 @@
+apply plugin: 'com.android.application'
+apply plugin: 'com.chaquo.python'
+
+// The engine and screen are shared with the desktop app in ../orb and copied in by the
+// build workflow (see .github/workflows/orblab.yml), so the two can never drift apart.
+['src/main/python/orb_bot.py', 'src/main/python/orb_app.py', 'src/main/assets/app.html'].each {
+    if (!file(it).exists()) {
+        throw new GradleException("Missing $it: copy orb/orb_bot.py, orb/orb_app.py and orb/app.html in first " +
+            "(the GitHub workflow does this).")
+    }
+}
+
+android {
+    namespace = "com.qr1b.orblab"
+    compileSdk = 37
+    defaultConfig {
+        applicationId "com.qr1b.orblab"
+        minSdkVersion 26
+        targetSdkVersion 37
+        // Every GitHub build gets a higher number, so updates install over the old app
+        versionCode = Integer.parseInt(System.getenv("BUILD_NUMBER") ?: "1")
+        versionName = "1.0." + (System.getenv("BUILD_NUMBER") ?: "0")
+        ndk {
+            // Python 3.13 on Android runs on 64-bit phones (and x86_64 emulators)
+            abiFilters "arm64-v8a", "x86_64"
+        }
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    signingConfigs {
+        release {
+            // Filled in by the GitHub build from hidden repository secrets; never stored in the repo
+            def ks = System.getenv("KEYSTORE_FILE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv("KEYSTORE_FILE")) signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.13"
+        pyc {
+            src = false   // no build-machine Python needed
+        }
+    }
+}

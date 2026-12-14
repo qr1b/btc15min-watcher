@@ -34,8 +34,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import orb_bot as ob  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(HERE, "data")
-KEYS_FILE = os.path.join(HERE, "orb_keys.json")
+# The Android app points these at its private storage before importing this module.
+DATA_DIR = os.environ.get("ORB_DATA_DIR") or os.path.join(HERE, "data")
+KEYS_FILE = os.environ.get("ORB_KEYS_FILE") or os.path.join(HERE, "orb_keys.json")
 LOG_FILE = os.path.join(DATA_DIR, "orb_paper_log.txt")
 HTML_FILE = os.path.join(HERE, "app.html")
 MAX_SWEEP = 600
@@ -122,15 +123,37 @@ def list_files():
 # Keys
 # --------------------------------------------------------------------------
 
+class FileKeyStore:
+    """Saved keys in a file only this user can read (the desktop app)."""
+    label = "saved keys file"
+
+    def load(self):
+        with open(KEYS_FILE) as f:
+            d = json.load(f)
+        return d.get("key"), d.get("secret")
+
+    def save(self, key, secret):
+        fd = os.open(KEYS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"key": key, "secret": secret}, f)
+
+    def delete(self):
+        try:
+            os.remove(KEYS_FILE)
+        except OSError:
+            pass
+
+
+KEY_STORE = FileKeyStore()   # the Android app swaps in one backed by the Android Keystore
+
+
 def load_saved_keys():
     if os.environ.get("ALPACA_API_KEY") and os.environ.get("ALPACA_SECRET_KEY"):
         return "environment variables"
     try:
-        with open(KEYS_FILE) as f:
-            d = json.load(f)
-        ob.set_keys(d.get("key"), d.get("secret"))
-        return "saved keys file" if ob.have_keys() else None
-    except (OSError, ValueError):
+        ob.set_keys(*KEY_STORE.load())
+        return KEY_STORE.label if ob.have_keys() else None
+    except (OSError, ValueError, TypeError):
         return None
 
 
@@ -299,10 +322,8 @@ def set_keys(body):
         ob._KEYS.update(old)
         raise ValueError(f"Those keys didn't work on the paper account: {e}")
     if body.get("remember"):
-        fd = os.open(KEYS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump({"key": key, "secret": secret}, f)
-        KEY_SOURCE = "saved keys file"
+        KEY_STORE.save(key, secret)
+        KEY_SOURCE = KEY_STORE.label
     else:
         KEY_SOURCE = "this session only"
     return {"ok": True, "account": {k: acct.get(k) for k in ("account_number", "equity", "status")}}
@@ -310,10 +331,7 @@ def set_keys(body):
 
 def forget_keys():
     global KEY_SOURCE
-    try:
-        os.remove(KEYS_FILE)
-    except OSError:
-        pass
+    KEY_STORE.delete()
     ob.set_keys(None, None)
     KEY_SOURCE = "environment variables" if ob.have_keys() else None
     return {"ok": True}
@@ -358,59 +376,65 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, {"error": "forbidden host"})
         u = urlparse(self.path)
-        q = {k: v[0] for k, v in parse_qs(u.query).items()}
-        try:
-            if u.path in ("/", "/index.html"):
-                with open(HTML_FILE, "rb") as f:
-                    html = f.read().replace(b"__ORB_TOKEN__", TOKEN.encode())
-                return self._send(200, html, "text/html; charset=utf-8")
-            if self.headers.get("X-ORB-Token") != TOKEN:
-                return self._send(403, {"error": "bad token: reload the page"})
-            if u.path == "/api/status":
-                return self._send(200, status())
-            if u.path == "/api/daybars":
-                return self._send(200, day_bars(q.get("file"), q.get("date")))
-            if u.path == "/api/paper/state":
-                return self._send(200, paper_state(int(q.get("since") or 0)))
-            return self._send(404, {"error": "not found"})
-        except (ValueError, KeyError, RuntimeError) as e:
-            return self._send(400, {"error": str(e)})
-        except Exception as e:
-            return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if u.path in ("/", "/index.html"):
+            return self._send(200, page_html(TOKEN), "text/html; charset=utf-8")
+        if self.headers.get("X-ORB-Token") != TOKEN:
+            return self._send(403, {"error": "bad token: reload the page"})
+        return self._send(*route("GET", self.path, b""))
 
     def do_POST(self):
         if not self._host_ok():
             return self._send(403, {"error": "forbidden host"})
         if self.headers.get("X-ORB-Token") != TOKEN:
             return self._send(403, {"error": "bad token: reload the page"})
-        u = urlparse(self.path)
-        q = {k: v[0] for k, v in parse_qs(u.query).items()}
         n = int(self.headers.get("Content-Length") or 0)
         if n > 300 * 1024 * 1024:
             return self._send(413, {"error": "file too large"})
         raw = self.rfile.read(n) if n else b""
-        try:
-            if u.path == "/api/upload":
-                return self._send(200, save_upload(q.get("name"), raw))
-            body = json.loads(raw or b"{}")
-            routes = {
-                "/api/backtest": lambda: run_backtest(body),
-                "/api/sweep": lambda: run_sweep(body),
-                "/api/download": lambda: start_download(body),
-                "/api/keys": lambda: set_keys(body),
-                "/api/keys/forget": forget_keys,
-                "/api/delete": lambda: (os.remove(data_path(body.get("file"))), {"ok": True})[1],
-                "/api/paper/start": lambda: paper_start(body),
-                "/api/paper/stop": lambda: (STATE.trader and STATE.trader.stop(), {"ok": True})[1],
-                "/api/paper/flatten": lambda: paper_flatten(),
+        return self._send(*route("POST", self.path, raw))
+
+
+def page_html(token):
+    with open(HTML_FILE, "rb") as f:
+        return f.read().replace(b"__ORB_TOKEN__", token.encode())
+
+
+def route(method, path, raw):
+    """Answer one API request: returns (http status, JSON-able body). Shared by the
+    desktop web server and the Android app's in-process bridge."""
+    u = urlparse(path)
+    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+    try:
+        if method == "GET":
+            gets = {
+                "/api/status": status,
+                "/api/daybars": lambda: day_bars(q.get("file"), q.get("date")),
+                "/api/paper/state": lambda: paper_state(int(q.get("since") or 0)),
             }
-            if u.path not in routes:
-                return self._send(404, {"error": "not found"})
-            return self._send(200, routes[u.path]())
-        except (ValueError, KeyError, RuntimeError, OSError) as e:
-            return self._send(400, {"error": str(e)})
-        except Exception as e:
-            return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+            if u.path not in gets:
+                return 404, {"error": "not found"}
+            return 200, gets[u.path]()
+        if u.path == "/api/upload":
+            return 200, save_upload(q.get("name"), raw)
+        body = json.loads(raw or b"{}")
+        routes = {
+            "/api/backtest": lambda: run_backtest(body),
+            "/api/sweep": lambda: run_sweep(body),
+            "/api/download": lambda: start_download(body),
+            "/api/keys": lambda: set_keys(body),
+            "/api/keys/forget": forget_keys,
+            "/api/delete": lambda: (os.remove(data_path(body.get("file"))), {"ok": True})[1],
+            "/api/paper/start": lambda: paper_start(body),
+            "/api/paper/stop": lambda: (STATE.trader and STATE.trader.stop(), {"ok": True})[1],
+            "/api/paper/flatten": lambda: paper_flatten(),
+        }
+        if u.path not in routes:
+            return 404, {"error": "not found"}
+        return 200, routes[u.path]()
+    except (ValueError, KeyError, RuntimeError, OSError) as e:
+        return 400, {"error": str(e)}
+    except Exception as e:
+        return 500, {"error": f"{type(e).__name__}: {e}"}
 
 
 def paper_flatten():

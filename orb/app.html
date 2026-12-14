@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ORB Strategy Lab</title>
 <style>
 /* ==================================================================
@@ -336,6 +336,46 @@ canvas { display: block; width: 100%; }
   main { padding: 0 0 48px; } .stats { grid-template-columns: repeat(2, 1fr); }
   .control { flex-wrap: wrap; }
 }
+/* the rules panel folds into a one-line summary on narrow screens */
+.rules-toggle { display: none; }
+@media (max-width: 860px) {
+  .rules-toggle { display: flex; align-items: center; gap: 8px; flex: 1; justify-content: flex-end; background: none; border: 0; color: var(--text-secondary); font: inherit; font-size: 13px; cursor: pointer; padding: 4px 0; min-height: 36px; text-align: right; }
+  .rules-toggle .chev { transition: transform .25s var(--spring); color: var(--text-tertiary); }
+  aside:not(.collapsed) .rules-toggle .chev { transform: rotate(180deg); }
+  aside:not(.collapsed) .rules-toggle #rulesSum { display: none; }
+  aside.collapsed { padding-top: 14px; padding-bottom: 14px; }
+  aside.collapsed > :not(.aside-head) { display: none; }
+  aside.collapsed .aside-head { margin-bottom: 0; }
+  .aside-head { gap: 12px; align-items: center; }
+  .card-head { flex-wrap: wrap; row-gap: 8px; }
+}
+/* phones: tabs move to a bar at the bottom, within thumb reach */
+@media (max-width: 600px) {
+  header { position: fixed; top: auto; bottom: 10px; left: 0; right: 0; margin: 0 10px; height: 60px; padding: 0 6px; gap: 0; z-index: 20; overflow: visible; }
+  .toolbar .lbl.grow { flex-basis: 100%; }
+  .brand, .status-pill { display: none; }
+  nav { flex: 1; } nav button { flex: 1; padding: 0 4px; font-size: 13px; white-space: nowrap; height: 44px; }
+  body { padding-bottom: 84px; }
+  #toast { bottom: 84px; }
+  .layout { padding: 8px; gap: 8px; } aside { padding: 18px 16px 20px; }
+  .page-head h1 { font-size: 24px; } .page-head p { font-size: 13px; }
+  .card { padding: 16px; } .toolbar { gap: 12px; } .toolbar .btn.lg { width: 100%; }
+  .daterange .inp input { width: 132px; }
+  .breakdown { grid-template-columns: 1fr; }
+  .stats .stat .v { font-size: 20px; }
+  .control .opts { width: 100%; } .control #pp_toggle { width: 100%; }
+}
+/* touch screens: no hover, so show what hover would reveal */
+@media (hover: none) {
+  .use { visibility: visible; }
+  .kbd-hint { display: none; }
+}
+/* in the Android app: lighter glass (phone GPUs), no desktop-only bits */
+html.android .card, html.android aside, html.android header { -webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%); }
+html.android .desktop-only { display: none !important; }
+html.android .use { visibility: visible; } html.android .kbd-hint { display: none; }
+html:not(.android) .android-only { display: none !important; }
+.battery { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -356,9 +396,10 @@ canvas { display: block; width: 100%; }
 
 <div class="layout" id="layout">
 <!-- ================= RULES PANEL ================= -->
-<aside>
+<aside id="rules" class="collapsed">
   <div class="aside-head">
     <h2>Rules</h2>
+    <button class="rules-toggle" id="rulesToggle" aria-expanded="false" aria-controls="rules"><span id="rulesSum"></span><span class="chev">▾</span></button>
     <button class="linkbtn hidden" id="resetCfg" style="font-size:12px">Reset <span id="changedCount"></span></button>
   </div>
 
@@ -425,7 +466,7 @@ canvas { display: block; width: 100%; }
 <main>
 <!-- ================= BACKTEST ================= -->
 <section id="tab-backtest">
-  <div class="page-head"><div><h1>Backtest</h1><p>Run the rules on the left over past 1-minute data.</p></div></div>
+  <div class="page-head"><div><h1>Backtest</h1><p>Run your rules over past 1-minute data.</p></div></div>
 
   <div id="bt_onboard" class="card hidden">
     <div class="empty">
@@ -470,7 +511,7 @@ canvas { display: block; width: 100%; }
         <div class="card-head">
           <h3 id="dayTitle">Trade</h3>
           <div style="display:flex;gap:8px;align-items:center">
-            <span class="faint" style="font-size:12px"><span class="kbd">↑</span> <span class="kbd">↓</span> to step</span>
+            <span class="faint kbd-hint" style="font-size:12px"><span class="kbd">↑</span> <span class="kbd">↓</span> to step</span>
             <button class="btn sm" id="prevTrade" aria-label="Previous trade">‹ Prev</button>
             <button class="btn sm" id="nextTrade" aria-label="Next trade">Next ›</button>
           </div>
@@ -489,7 +530,7 @@ canvas { display: block; width: 100%; }
 
 <!-- ================= COMPARE ================= -->
 <section id="tab-compare" class="hidden">
-  <div class="page-head"><div><h1>Compare</h1><p>Backtest every combination below for the <b id="cp_strat" style="font-weight:500;color:var(--text-primary)"></b> strategy. Everything else comes from the rules on the left.</p></div></div>
+  <div class="page-head"><div><h1>Compare</h1><p>Backtest every combination below for the <b id="cp_strat" style="font-weight:500;color:var(--text-primary)"></b> strategy. Everything else comes from your rules.</p></div></div>
   <div class="card">
     <div class="toolbar" style="margin-bottom:20px">
       <label class="lbl grow"><span>Data</span><span class="inp w-full"><select id="cp_file" class="filesel"></select></span></label>
@@ -523,12 +564,16 @@ canvas { display: block; width: 100%; }
 
 <!-- ================= PAPER ================= -->
 <section id="tab-paper" class="hidden">
-  <div class="page-head"><div><h1>Paper trade</h1><p>Runs the rules live on your Alpaca paper account (fake money) while this app is open.</p></div></div>
+  <div class="page-head"><div><h1>Paper trade</h1><p><span class="desktop-only">Runs the rules live on your Alpaca paper account (fake money) while this app is open.</span><span class="android-only">Runs the rules live on your Alpaca paper account (fake money). It keeps running with the screen off and shows a notification; stop it here or from the notification.</span></p></div></div>
+  <div class="card android-only hidden" id="pp_battery">
+    <div class="battery"><div><b style="font-weight:600">Let it run in the background</b><div class="muted" style="font-size:13px;margin-top:4px">Android may pause apps to save battery, which can make the trader miss a minute. Allow this app to ignore battery optimization.</div></div>
+      <button class="btn" id="pp_battery_go">Allow</button></div>
+  </div>
 
   <div class="card control">
     <div class="state">
       <div class="big"><span class="led" id="pp_led"></span><span id="pp_state">Not running</span></div>
-      <div class="meta" id="pp_meta">Uses the rules on the left at the moment you press Start.</div>
+      <div class="meta" id="pp_meta">Uses your rules as they are when you press Start.</div>
     </div>
     <div class="opts" id="pp_opts">
       <div class="seg" id="modeSeg"><button data-v="dry" class="on">Signals only</button><button data-v="orders">Place orders</button></div>
@@ -570,7 +615,7 @@ canvas { display: block; width: 100%; }
   </div>
 
   <div class="card">
-    <div class="card-head"><h3>Log</h3><span class="faint" style="font-size:12px">also saved to data/orb_paper_log.txt</span></div>
+    <div class="card-head"><h3>Log</h3><span class="faint desktop-only" style="font-size:12px">also saved to data/orb_paper_log.txt</span></div>
     <div class="log" id="pp_log"><span class="faint">Nothing yet.</span></div>
   </div>
 </section>
@@ -619,7 +664,7 @@ canvas { display: block; width: 100%; }
         <div id="d_status"></div>
         <div class="or">or</div>
         <div class="toolbar" style="align-items:center">
-          <input id="u_file" type="file" accept=".csv,text/csv">
+          <input id="u_file" type="file" accept=".csv,text/csv" class="desktop-only">
           <button class="btn" id="u_go">Upload CSV</button>
         </div>
         <p class="faint" style="font-size:12px;margin:8px 0 0">Columns: timestamp, open, high, low, close, volume (optional). Timestamps are bar start times; ones without a timezone are read as New York time.</p>
@@ -644,7 +689,18 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
+/* In the Android app there is no web server: calls go through the app's private bridge. */
+const ANDROID = !!window.OrbAndroid;
+if (ANDROID) document.documentElement.classList.add("android");
+const bridgeWaits = {}; let bridgeSeq = 0;
+window.__orbReply = (id, res) => { const f = bridgeWaits[id]; if (f) { delete bridgeWaits[id]; f(res); } };
+function bridge(fn, ...args) { return new Promise(res => { const id = ++bridgeSeq; bridgeWaits[id] = (r) => res(JSON.parse(r)); OrbAndroid[fn](id, ...args); }); }
 async function call(path, body, opts = {}) {
+  if (ANDROID) {
+    const r = await bridge("call", body === undefined ? "GET" : "POST", path, body === undefined ? "" : JSON.stringify(body));
+    if (r.code !== 200) throw new Error((r.body && r.body.error) || ("Error " + r.code));
+    return r.body;
+  }
   const init = { method: body === undefined ? "GET" : "POST", headers: { "X-ORB-Token": TOKEN } };
   if (body !== undefined) {
     if (opts.raw) { init.body = body; } else { init.body = JSON.stringify(body); init.headers["Content-Type"] = "application/json"; }
@@ -732,12 +788,22 @@ function strategySwitched() {
   countGrid(); drawLive();
   toast(curStrat() === "tjr" ? "Switched to TJR sweep" : "Switched to opening range breakout");
 }
+$("rulesToggle").onclick = () => {
+  const r = $("rules"), open = r.classList.toggle("collapsed") === false;
+  $("rulesToggle").setAttribute("aria-expanded", open);
+  if (open) setTimeout(() => lenses(true), 0);
+};
+function rulesSummary() {
+  const c = readCfg();
+  $("rulesSum").textContent = [c.strategy === "tjr" ? "TJR sweep" : "Opening range", (c.symbol || "").toUpperCase(),
+    c.reward_risk + "× target", c.long_only ? "long only" : ""].filter(Boolean).join(" · ");
+}
 function syncStrategy() {
   const st = curStrat();
   document.querySelectorAll("[data-strat]").forEach(el => el.classList.toggle("hidden", el.dataset.strat !== st));
   $("stratDesc").textContent = STRAT_DESC[st] || "";
   document.body.dataset.strategy = st;
-  countGrid();
+  countGrid(); rulesSummary();
 }
 function writeCfg(c) {
   cfgInputs().forEach(el => { const v = c[el.dataset.k]; if (v !== undefined) el.value = String(v); });
@@ -771,7 +837,7 @@ function cfgChanged(save) {
   $("resetCfg").classList.toggle("hidden", n === 0);
   $("changedCount").textContent = n ? `(${n} changed)` : "";
 }
-cfgInputs().forEach(el => el.addEventListener("input", () => cfgChanged(true)));
+cfgInputs().forEach(el => el.addEventListener("input", () => { cfgChanged(true); rulesSummary(); }));
 $("resetCfg").onclick = () => { writeCfg(DEFAULTS); cfgChanged(true); toast("Rules reset to defaults"); };
 
 /* ---------------- status / files ---------------- */
@@ -876,6 +942,17 @@ function renderDownload() {
   }
 }
 $("u_go").onclick = () => {
+  if (ANDROID) return busy($("u_go"), "Reading…", async () => {
+    $("u_msg").innerHTML = "";
+    const r = await bridge("pickCsv");
+    if (r.cancelled) return;
+    if (r.code !== 200) return showErr("u_msg", (r.body && r.body.error) || "Upload failed");
+    showOk("u_msg", `Loaded ${r.body.bars.toLocaleString()} bars as ${r.body.file}.`);
+    localStorage.setItem("orb_file", r.body.file);
+    await refreshStatus();
+    document.querySelectorAll(".filesel").forEach(s => s.value = r.body.file);
+    toast("Data ready. Head to Backtest.");
+  });
   const f = $("u_file").files[0];
   if (!f) return showErr("u_msg", "Choose a CSV file first.");
   return busy($("u_go"), "Uploading…", async () => {
@@ -1025,9 +1102,11 @@ $("bt_csv").onclick = () => {
   if (!lastBt || !lastBt.trades.length) return;
   const keys = Object.keys(lastBt.trades[0]);
   const csv = [keys.join(",")].concat(lastBt.trades.map(t => keys.map(k => t[k] == null ? "" : t[k]).join(","))).join("\n");
+  const name = (lastBt.config.strategy === "tjr" ? "tjr" : "orb") + "_trades.csv";
+  if (ANDROID) return OrbAndroid.saveText(name, csv);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  a.download = (lastBt.config.strategy === "tjr" ? "tjr" : "orb") + "_trades.csv"; a.click();
+  a.download = name; a.click();
 };
 
 /* equity curve: one series, cumulative R by trade number */
@@ -1379,7 +1458,11 @@ function liqRows(p) {
   if (!ks.length) return [["Liquidity", "—"]];
   return ks.map(k => [LIQ[k], L[k][1] ? (+L[k][0]).toFixed(2) : `<span class="faint" style="text-decoration:line-through">${(+L[k][0]).toFixed(2)}</span> <span class="faint">swept</span>`]);
 }
+if (ANDROID) $("u_go").textContent = "Upload a CSV from this phone";
+if (ANDROID) $("pp_battery_go").onclick = () => OrbAndroid.askBattery();
+document.addEventListener("visibilitychange", () => { if (ANDROID && !document.hidden) renderPaper(); });
 function renderPaper() {
+  if (ANDROID) $("pp_battery").classList.toggle("hidden", OrbAndroid.batteryOk());
   const p = paper, running = !!(p && p.running);
   const tg = $("pp_toggle");
   if (!tg.disabled) { tg.textContent = running ? "Stop" : "Start"; tg.className = "btn lg " + (running ? "stop" : "primary"); }

@@ -1,0 +1,8 @@
+# copied from ../orb by the build
+app/src/main/python/orb_bot.py
+app/src/main/python/orb_app.py
+app/src/main/assets/
+build/
+app/build/
+.gradle/
+local.properties
