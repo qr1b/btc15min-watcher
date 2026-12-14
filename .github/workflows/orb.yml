@@ -29,6 +29,10 @@ jobs:
           python-version: '3.13'
 
       - name: Download Nasdaq futures data
+        timeout-minutes: 25
+        env:
+          PYTHONUNBUFFERED: '1'
+          DUKA_MINUTES: '15'
         run: |
           pip install --quiet yfinance || echo "yfinance not installed; using the chart API"
           python orb/tools/fetch_data.py

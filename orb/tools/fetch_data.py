@@ -32,15 +32,16 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 OPEN, CLOSE = 9 * 60 + 30, 16 * 60
 DUKA_SYMBOL = "USATECHIDXUSD"
 DUKA_START = dt.date(2018, 1, 1)
+DUKA_BUDGET = float(os.environ.get("DUKA_MINUTES", "15")) * 60  # per run; later runs fetch the rest
 HEADER = "date,time,open,high,low,close,volume"
 
 
-def get(url, tries=4):
+def get(url, tries=4, timeout=30):
     err = None
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -221,7 +222,7 @@ def duka_day(day):
     url = (f"https://datafeed.dukascopy.com/datafeed/{DUKA_SYMBOL}/{day.year}/"
            f"{day.month - 1:02d}/{day.day:02d}/BID_candles_min_1.bi5")
     try:
-        raw = get(url, tries=6)
+        raw = get(url, tries=3, timeout=20)
     except Exception as e:
         return day, None, str(e)
     if not raw:
@@ -253,7 +254,8 @@ def fetch_dukascopy(existing):
         if trading_day(d) and d.strftime("%Y%m%d") not in have:
             days.append(d)
         d += dt.timedelta(1)
-    print(f"Dukascopy: {len(days)} trading days to download")
+    days.reverse()  # newest first, so the recent years arrive in the first runs
+    print(f"Dukascopy: {len(days)} trading days to download (up to {DUKA_BUDGET / 60:.0f} minutes this run)", flush=True)
     rows, bad, empty, failed = {}, 0, 0, []
     if not days:
         return rows
@@ -262,11 +264,26 @@ def fetch_dukascopy(existing):
     if first[1] is None:
         raise RuntimeError(f"first day failed: {first[2]}")
     results = [first]
+    t0 = time.time()
     with ThreadPoolExecutor(3) as ex:
-        for i, r in enumerate(ex.map(duka_day, days[1:]), 1):
-            results.append(r)
-            if i % 250 == 0:
-                print(f"  {i}/{len(days)}")
+        todo = iter(days[1:])
+        running = set()
+        from concurrent.futures import wait, FIRST_COMPLETED
+        while True:
+            while len(running) < 3 and time.time() - t0 < DUKA_BUDGET:
+                d = next(todo, None)
+                if d is None:
+                    break
+                running.add(ex.submit(duka_day, d))
+            if not running:
+                break
+            done, running = wait(running, return_when=FIRST_COMPLETED)
+            for f in done:
+                results.append(f.result())
+                if len(results) % 100 == 0:
+                    print(f"  {len(results)}/{len(days)} days, {time.time() - t0:.0f}s", flush=True)
+    if len(results) < len(days):
+        print(f"Dukascopy: time budget used; {len(days) - len(results)} older days left for the next runs")
     for day, r, b in results:
         if r is None:  # download failed: left out, so the next run tries it again
             failed.append(day)
