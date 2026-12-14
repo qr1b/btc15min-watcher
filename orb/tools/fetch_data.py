@@ -170,6 +170,27 @@ def session_complete(date_str):
 
 # ---------- Yahoo Finance NQ=F ----------
 def fetch_yahoo(symbol="NQ=F"):
+    """Uses the yfinance library when installed (it handles Yahoo's cookie check), else the raw chart API."""
+    try:
+        import yfinance as yf
+    except ImportError:
+        yf = None
+    if yf is not None:
+        try:
+            df = yf.Ticker(symbol).history(period="60d", interval="5m", prepost=True, auto_adjust=False)
+            if len(df):
+                buckets = {}
+                for ts, r in df.iterrows():
+                    o, h, l, c = (float(r[k]) for k in ("Open", "High", "Low", "Close"))
+                    if any(x != x for x in (o, h, l, c)):
+                        continue
+                    v = float(r.get("Volume", 0) or 0)
+                    add_bar(buckets, ts.to_pydatetime().astimezone(UTC), o, h, l, c, 0 if v != v else v)
+                print(f"Yahoo via yfinance: {len(df)} rows")
+                return {k: v for k, v in finish(buckets).items() if session_complete(k[0])}
+            print("yfinance returned no rows; trying the chart API")
+        except Exception as e:
+            print(f"yfinance failed ({e}); trying the chart API")
     last = None
     for host in ("query1", "query2"):
         try:
@@ -199,7 +220,10 @@ def duka_day(day):
     global _divisor
     url = (f"https://datafeed.dukascopy.com/datafeed/{DUKA_SYMBOL}/{day.year}/"
            f"{day.month - 1:02d}/{day.day:02d}/BID_candles_min_1.bi5")
-    raw = get(url)
+    try:
+        raw = get(url, tries=6)
+    except Exception as e:
+        return day, None, str(e)
     if not raw:
         return day, {}, 0
     data = lzma.decompress(raw, format=lzma.FORMAT_AUTO)
@@ -230,23 +254,28 @@ def fetch_dukascopy(existing):
             days.append(d)
         d += dt.timedelta(1)
     print(f"Dukascopy: {len(days)} trading days to download")
-    rows, bad, empty = {}, 0, 0
+    rows, bad, empty, failed = {}, 0, 0, []
     if not days:
         return rows
-    # Find the scale on one day first, then go parallel
+    # Find the scale on one day first, then go parallel (gently: the server resets busy clients)
     first = duka_day(days[0])
+    if first[1] is None:
+        raise RuntimeError(f"first day failed: {first[2]}")
     results = [first]
-    with ThreadPoolExecutor(8) as ex:
+    with ThreadPoolExecutor(3) as ex:
         for i, r in enumerate(ex.map(duka_day, days[1:]), 1):
             results.append(r)
             if i % 250 == 0:
                 print(f"  {i}/{len(days)}")
     for day, r, b in results:
+        if r is None:  # download failed: left out, so the next run tries it again
+            failed.append(day)
+            continue
         bad += b
         if not r:
             empty += 1
         rows.update(r)
-    print(f"Dukascopy: scale 1/{_divisor}, {len(rows)} bars, {empty} days without data, {bad} odd candles")
+    print(f"Dukascopy: scale 1/{_divisor}, {len(rows)} bars, {empty} days without data, {bad} odd candles, {len(failed)} days failed (retried next run)")
     return rows
 
 

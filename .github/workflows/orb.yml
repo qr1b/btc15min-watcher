@@ -29,7 +29,9 @@ jobs:
           python-version: '3.13'
 
       - name: Download Nasdaq futures data
-        run: python orb/tools/fetch_data.py
+        run: |
+          pip install --quiet yfinance || echo "yfinance not installed; using the chart API"
+          python orb/tools/fetch_data.py
 
       - name: Save the data to the repository
         run: |
