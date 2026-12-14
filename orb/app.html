@@ -159,7 +159,8 @@ input[type=file]::file-selector-button { background: rgba(255,255,255,.10); colo
 .seg button:hover { color: var(--text-primary); }
 .seg button.on { color: #fff; font-weight: 600; }
 .seg:not(.has-lens) button.on { background: rgba(255,255,255,.14); }
-.seg.full { display: flex; } .seg.full button { flex: 1; }
+.seg.full { display: flex; } .seg.full button { flex: 1; padding: 0 8px; }
+.fut-note { font-size: 12px; color: var(--text-secondary); margin: -2px 0 10px; line-height: 1.45; }
 .seg button:disabled { cursor: default; opacity: .5; }
 
 /* chips */
@@ -447,11 +448,20 @@ html:not(.android) .android-only { display: none !important; }
     <div class="f stack"><label>Direction</label>
       <div class="seg full" data-seg="long_only"><button data-v="false">Long &amp; short</button><button data-v="true">Long only</button></div>
       <input type="hidden" data-k="long_only" id="c_long_only"></div>
-    <div class="f stack"><label title="How much each trade buys or sells. Dollars: as many whole shares as that amount buys at the entry price.">Trade size</label>
-      <div class="seg full" data-seg="size_mode"><button data-v="dollars">Dollar amount</button><button data-v="shares">Fixed shares</button></div>
+    <div class="f stack"><label title="How much each trade buys or sells. Dollars: as many whole shares as that amount buys at the entry price. Futures: contracts of ES, MES, NQ or MNQ (backtests only).">Trade size</label>
+      <div class="seg full" data-seg="size_mode"><button data-v="dollars">Dollars</button><button data-v="shares">Shares</button><button data-v="futures">Futures</button></div>
       <input type="hidden" data-k="size_mode" id="c_size_mode"></div>
     <div class="f" data-size="dollars"><label for="c_trade_dollars">Amount per trade</label><span class="inp w-sm"><span class="u pre">$</span><input id="c_trade_dollars" data-k="trade_dollars" type="number" min="1" step="100"></span></div>
     <div class="f" data-size="shares"><label for="c_qty">Shares per trade</label><span class="inp w-sm"><input id="c_qty" data-k="qty" type="number" min="1"><span class="u">shares</span></span></div>
+    <div class="f stack" data-size="futures"><label title="Micros (MES, MNQ) are a tenth the size of the minis (ES, NQ).">Contract</label>
+      <div class="seg full" data-seg="fut_contract"><button data-v="MES">MES</button><button data-v="ES">ES</button><button data-v="MNQ">MNQ</button><button data-v="NQ">NQ</button></div>
+      <input type="hidden" data-k="fut_contract" id="c_fut_contract"></div>
+    <div class="f" data-size="futures"><label for="c_fut_contracts">Contracts</label><span class="inp w-sm"><input id="c_fut_contracts" data-k="fut_contracts" type="number" min="1"><span class="u">per trade</span></span></div>
+    <div class="f stack" data-size="futures"><label title="Converted: run the rules on SPY or QQQ and turn every move into futures points (a close estimate). Futures prices: your data file holds ES/NQ prices themselves (exact).">Price data is</label>
+      <div class="seg full" data-seg="fut_data"><button data-v="etf" id="futDataEtf">SPY, converted</button><button data-v="futures">Futures prices</button></div>
+      <input type="hidden" data-k="fut_data" id="c_fut_data"></div>
+    <div class="f" data-size="futures" data-fut="etf"><label for="c_fut_ratio" id="futRatioLbl" title="How many futures points one $1 move of the ETF is. SPY to ES/MES is about 10; QQQ to NQ/MNQ about 41.">Points per $1</label><span class="inp w-sm"><input id="c_fut_ratio" data-k="fut_ratio" type="number" step="0.1" min="0.1"><span class="u">pts</span></span></div>
+    <p class="fut-note" data-size="futures" id="futNote"></p>
   </div>
 
   <details class="more" id="moreRules">
@@ -465,9 +475,14 @@ html:not(.android) .android-only { display: none !important; }
       <div class="f" data-strat="tjr"><label for="c_tjr_swing" title="The swing a sweep came from: lowest low (or highest high) of this many candles before the sweep. A close past it is the break of structure.">Swing lookback</label><span class="inp w-sm"><input id="c_tjr_swing" data-k="tjr_swing" type="number" min="1"><span class="u">candles</span></span></div>
       <div class="f" data-strat="tjr"><label for="c_tjr_bos_within" title="Forget a sweep if structure hasn't broken within this many candles.">Break within</label><span class="inp w-sm"><input id="c_tjr_bos_within" data-k="tjr_bos_within" type="number" min="1"><span class="u">candles</span></span></div>
       <div class="f" data-strat="tjr"><label for="c_tjr_expiry" title="Cancel the limit order if price hasn't come back to the gap within this many candles.">Order lasts</label><span class="inp w-sm"><input id="c_tjr_expiry" data-k="tjr_expiry" type="number" min="1"><span class="u">candles</span></span></div>
-      <div class="f" data-strat="tjr"><label for="c_tjr_stop_buffer" title="Extra room beyond the sweep's high or low for the stop.">Stop buffer</label><span class="inp w-sm"><input id="c_tjr_stop_buffer" data-k="tjr_stop_buffer" type="number" step="0.01" min="0"><span class="u">$</span></span></div>
-      <div class="f"><label for="c_slippage" title="Backtest only: cost per share on entry and again on exit.">Slippage</label><span class="inp w-sm"><input id="c_slippage" data-k="slippage" type="number" step="0.01" min="0"><span class="u">$/sh</span></span></div>
-      <p class="faint" style="font-size:12px;margin:8px 0 0"><span data-strat="orb">0 turns a range filter off. </span>Slippage only affects backtests.</p>
+      <div class="f" data-strat="tjr"><label for="c_tjr_stop_buffer" title="Extra room beyond the sweep's high or low for the stop, in the data's prices.">Stop buffer</label><span class="inp w-sm"><input id="c_tjr_stop_buffer" data-k="tjr_stop_buffer" type="number" step="0.01" min="0"><span class="u" id="bufUnit">$</span></span></div>
+      <div class="f" data-size="dollars shares"><label for="c_slippage" title="Backtest only: cost per share on entry and again on exit.">Slippage</label><span class="inp w-sm"><input id="c_slippage" data-k="slippage" type="number" step="0.01" min="0"><span class="u">$/sh</span></span></div>
+      <div class="f" data-size="futures"><label for="c_fut_slip_ticks" title="Ticks lost when you get in and again when you get out. 1 tick = 0.25 points.">Slippage</label><span class="inp w-sm"><input id="c_fut_slip_ticks" data-k="fut_slip_ticks" type="number" step="0.5" min="0"><span class="u">ticks</span></span></div>
+      <div class="f" data-size="futures"><label for="c_fut_commission" title="Broker commission plus exchange fees for one contract, in and out.">Commission</label><span class="inp w-sm"><span class="u pre">$</span><input id="c_fut_commission" data-k="fut_commission" type="number" step="0.01" min="0"><span class="u">/ contract</span></span></div>
+      <div class="f" data-size="futures"><label for="c_fut_point_value" title="Dollars made or lost per contract when price moves 1.00 point.">Point value</label><span class="inp w-sm"><span class="u pre">$</span><input id="c_fut_point_value" data-k="fut_point_value" type="number" step="0.5" min="0.01"></span></div>
+      <div class="f" data-size="futures"><label for="c_fut_tick" title="Smallest price step. Stops, targets and fills are rounded to it.">Tick size</label><span class="inp w-sm"><input id="c_fut_tick" data-k="fut_tick" type="number" step="0.05" min="0.01"><span class="u">pts</span></span></div>
+      <div class="f" data-size="futures"><label for="c_fut_margin" title="Money the broker holds per contract. Only shown in the results; check your broker, day-trade margin is often much lower.">Margin</label><span class="inp w-sm"><span class="u pre">$</span><input id="c_fut_margin" data-k="fut_margin" type="number" step="100" min="0"><span class="u">/ contract</span></span></div>
+      <p class="faint" style="font-size:12px;margin:8px 0 0"><span data-strat="orb">0 turns a range filter off. </span>Slippage and commission only affect backtests.</p>
     </div>
   </details>
 </aside>
@@ -675,9 +690,10 @@ html:not(.android) .android-only { display: none !important; }
         <div class="or">or</div>
         <div class="toolbar" style="align-items:center">
           <input id="u_file" type="file" accept=".csv,text/csv" class="desktop-only">
+          <label class="lbl" title="The time zone of the file's times when they don't say. Futures data (NinjaTrader, CME) is often in Chicago time."><span>Times in file</span><span class="inp"><select id="u_tz"><option value="ny">New York</option><option value="chicago">Chicago</option><option value="utc">UTC</option></select></span></label>
           <button class="btn" id="u_go">Upload CSV</button>
         </div>
-        <p class="faint" style="font-size:12px;margin:8px 0 0">Columns: timestamp, open, high, low, close, volume (optional). Timestamps are bar start times; ones without a timezone are read as New York time.</p>
+        <p class="faint" style="font-size:12px;margin:8px 0 0">Columns: timestamp, open, high, low, close, volume (optional). Timestamps are bar start times. Futures data (ES, MES, NQ, MNQ) works too: set Trade size to Futures and Price data to Futures prices.</p>
         <div id="u_msg"></div>
       </div>
     </div>
@@ -803,7 +819,28 @@ $("rulesToggle").onclick = () => {
   $("rulesToggle").setAttribute("aria-expanded", open);
   if (open) setTimeout(() => lenses(true), 0);
 };
-const sizeText = (c) => c.size_mode === "dollars" ? fmtUsd0(+c.trade_dollars) + " per trade" : `${c.qty} share${+c.qty === 1 ? "" : "s"} per trade`;
+const sizeText = (c) => c.size_mode === "futures" ? `${c.fut_contracts} ${c.fut_contract} contract${+c.fut_contracts === 1 ? "" : "s"} per trade`
+  : c.size_mode === "dollars" ? fmtUsd0(+c.trade_dollars) + " per trade" : `${c.qty} share${+c.qty === 1 ? "" : "s"} per trade`;
+/* futures: fill a contract's specs when it's picked, and explain the numbers */
+function futPreset(code) {
+  const f = STATUS && STATUS.futures && STATUS.futures[code];
+  if (!f) return;
+  $("c_fut_point_value").value = f.point; $("c_fut_tick").value = f.tick;
+  $("c_fut_commission").value = f.commission; $("c_fut_margin").value = f.margin;
+  if ($("c_fut_data").value === "etf") $("c_fut_ratio").value = f.ratio;
+}
+function futNote() {
+  const c = readCfg(), f = (STATUS && STATUS.futures && STATUS.futures[c.fut_contract]) || {};
+  const etf = f.etf || "SPY", pv = +c.fut_point_value, n = +c.fut_contracts || 1;
+  $("futDataEtf").textContent = etf + ", converted";
+  $("futRatioLbl").textContent = `Points per $1 ${etf}`;
+  $("bufUnit").textContent = c.size_mode === "futures" && c.fut_data === "futures" ? "pts" : "$";
+  if (c.size_mode !== "futures") return;
+  const per = `1 ${c.fut_contract} = ${fmtUsd0(pv)} a point.`;
+  $("futNote").innerHTML = c.fut_data === "etf"
+    ? `${esc(per)} A $1 move in ${etf} ≈ ${+c.fut_ratio} points ≈ <b>${fmtUsd0(+c.fut_ratio * pv * n)}</b> on ${n} contract${n === 1 ? "" : "s"}. Run it on ${etf} data.`
+    : `${esc(per)} Your data file must hold ${esc(c.fut_contract.replace(/^M/, ""))} futures prices. Backtest only: Alpaca can't paper trade futures.`;
+}
 const fmtUsd0 = (v) => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
 function rulesSummary() {
   const c = readCfg();
@@ -814,8 +851,10 @@ function syncStrategy() {
   const st = curStrat();
   document.querySelectorAll("[data-strat]").forEach(el => el.classList.toggle("hidden", el.dataset.strat !== st));
   $("stratDesc").textContent = STRAT_DESC[st] || "";
-  const sm = $("c_size_mode").value || "shares";
-  document.querySelectorAll("aside [data-size]").forEach(el => el.classList.toggle("hidden", el.dataset.size !== sm));
+  const sm = $("c_size_mode").value || "shares", fd = $("c_fut_data").value || "etf";
+  document.querySelectorAll("aside [data-size]").forEach(el => el.classList.toggle("hidden",
+    !el.dataset.size.split(" ").includes(sm) || (!!el.dataset.fut && el.dataset.fut !== fd)));
+  futNote();
   document.body.dataset.strategy = st;
   countGrid(); rulesSummary();
 }
@@ -836,6 +875,7 @@ document.querySelectorAll("[data-seg]").forEach(seg => seg.querySelectorAll("but
   const changed = document.querySelector(`[data-k="${seg.dataset.seg}"]`).value !== b.dataset.v;
   document.querySelector(`[data-k="${seg.dataset.seg}"]`).value = b.dataset.v; syncSegs(); cfgChanged(true);
   if (seg.dataset.seg === "strategy" && changed) strategySwitched();
+  if (seg.dataset.seg === "fut_contract" && changed) { futPreset(b.dataset.v); cfgChanged(true); futNote(); }
 }));
 document.querySelectorAll("aside [data-bool]").forEach(b => b.onclick = () => {
   const inp = $("c_" + b.dataset.bool), other = document.querySelectorAll("aside [data-bool].on");
@@ -851,7 +891,7 @@ function cfgChanged(save) {
   $("resetCfg").classList.toggle("hidden", n === 0);
   $("changedCount").textContent = n ? `(${n} changed)` : "";
 }
-cfgInputs().forEach(el => el.addEventListener("input", () => { cfgChanged(true); rulesSummary(); }));
+cfgInputs().forEach(el => el.addEventListener("input", () => { cfgChanged(true); rulesSummary(); futNote(); }));
 $("resetCfg").onclick = () => { writeCfg(DEFAULTS); cfgChanged(true); toast("Rules reset to defaults"); };
 
 /* ---------------- status / files ---------------- */
@@ -864,7 +904,7 @@ async function refreshStatus() {
     try { writeCfg(Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("orb_cfg") || "{}"))); } catch (e) {}
     const c = readCfg();
     if (["max_trades_per_day","session_open","flatten_time","min_range_pct","max_range_pct","slippage",
-         "tjr_swing","tjr_bos_within","tjr_expiry","tjr_stop_buffer"].some(k => differs(k, c[k]))) $("moreRules").open = true;
+         "fut_slip_ticks","tjr_swing","tjr_bos_within","tjr_expiry","tjr_stop_buffer"].some(k => differs(k, c[k]))) $("moreRules").open = true;
   }
   const pill = $("statusPill"), files = STATUS.files;
   if (STATUS.paper_running) pill.innerHTML = `<span class="led live"></span><span class="t">Paper trader running</span>`;
@@ -962,6 +1002,10 @@ $("u_go").onclick = () => {
     const r = await bridge("pickCsv");
     if (r.cancelled) return;
     if (r.code !== 200) return showErr("u_msg", (r.body && r.body.error) || "Upload failed");
+    if ($("u_tz").value !== "ny") {
+      try { r.body = await call("/api/retime", { file: r.body.file, tz: $("u_tz").value }); }
+      catch (e) { return showErr("u_msg", e); }
+    }
     showOk("u_msg", `Loaded ${r.body.bars.toLocaleString()} bars as ${r.body.file}.`);
     localStorage.setItem("orb_file", r.body.file);
     await refreshStatus();
@@ -972,7 +1016,7 @@ $("u_go").onclick = () => {
   if (!f) return showErr("u_msg", "Choose a CSV file first.");
   return busy($("u_go"), "Uploading…", async () => {
     try {
-      const r = await call("/api/upload?name=" + encodeURIComponent(f.name), await f.arrayBuffer(), { raw: true });
+      const r = await call("/api/upload?name=" + encodeURIComponent(f.name) + "&tz=" + $("u_tz").value, await f.arrayBuffer(), { raw: true });
       showOk("u_msg", `Loaded ${r.bars.toLocaleString()} bars as ${r.file}.`);
       localStorage.setItem("orb_file", r.file);
       await refreshStatus();
@@ -1040,8 +1084,10 @@ function renderBacktest() {
   } else {
     const pf = s.profit_factor === null ? "∞" : s.profit_factor.toFixed(2);
     const small = s.too_small ? `<br><span class="neg" style="font-size:12px">${s.too_small} trade${s.too_small > 1 ? "s" : ""} made $0: ${fmtUsd0(+r.config.trade_dollars)} buys less than one share</span>` : "";
+    const futs = r.config.size_mode === "futures";
+    const pts = futs ? ` · <span class="${cls(s.total_points)}">${(s.total_points >= 0 ? "+" : "−") + Math.abs(s.total_points).toLocaleString(undefined, { maximumFractionDigits: 2 })} pts</span>` : "";
     $("bt_hero").innerHTML = `<div class="k">Profit &amp; loss <span class="faint">· ${esc(size)}</span></div><div class="v ${cls(s.pnl)}">${fmtUsd(s.pnl)}</div>
-      <div class="s"><span class="${cls(s.total_r)}">${fmtR(s.total_r)}</span> · <span class="faint">${period} · before commissions</span>${small}</div>`;
+      <div class="s"><span class="${cls(s.total_r)}">${fmtR(s.total_r)}</span>${pts} · <span class="faint">${period} · ${futs ? "after commissions" : "before commissions"}</span>${small}</div>`;
     $("bt_stats").innerHTML =
       stat("Trades", s.trades, `${s.longs} long · ${s.shorts} short`) +
       stat("Win rate", s.win_rate.toFixed(1) + "%", `avg win ${fmtR(s.avg_win_r)}`) +
@@ -1064,10 +1110,22 @@ function renderBacktest() {
     `<div><div class="k">Exits</div>${brow("Hit target", ex.target || 0)}${brow("Hit stop", ex.stop || 0)}${brow("Closed at end of day", ex.eod || 0)}</div>` +
     bySide +
     `<div><div class="k">Days</div>${brow("Tested", r.days)}${brow(tjr ? "No setup filled" : "No breakout", r.no_signal)}${brow(tjr ? "No levels to use" : "Skipped by filters", skippedN)}</div>` +
-    `<div><div class="k">Size &amp; costs</div>${brow("Trade size", esc(size))}${s.trades ? brow("Average shares", Math.round(s.avg_qty).toLocaleString()) : ""}${brow("Slippage", r.config.slippage ? "$" + r.config.slippage + "/sh each way" : "none")}${brow("Commissions", "not included")}</div>`;
+    (r.config.size_mode === "futures" ? futBreakdown(r) :
+    `<div><div class="k">Size &amp; costs</div>${brow("Trade size", esc(size))}${s.trades ? brow("Average shares", Math.round(s.avg_qty).toLocaleString()) : ""}${brow("Slippage", r.config.slippage ? "$" + r.config.slippage + "/sh each way" : "none")}${brow("Commissions", "not included")}</div>`);
   $("tradeCount").textContent = s.trades ? `${s.trades} total` : "";
   renderTrades();
   drawEquity();
+}
+function futBreakdown(r) {
+  const c = r.config, s = r.stats, n = +c.fut_contracts, margin = c.fut_margin * n;
+  const etf = (STATUS && STATUS.futures && STATUS.futures[c.fut_contract] || {}).etf || c.symbol;
+  const ret = s.trades && margin ? (s.pnl / margin * 100) : null;
+  return `<div><div class="k">Futures</div>${brow("Trade size", esc(sizeText(c)))}${brow("Point value", fmtUsd0(c.fut_point_value) + " / point")}` +
+    brow("Prices", c.fut_data === "etf" ? `${esc(etf)} × ${c.fut_ratio} (estimate)` : "futures data") +
+    (s.trades ? brow("Avg stop distance", s.avg_risk_pts.toFixed(2) + " pts") + brow("Contract value", fmtUsd0(s.avg_notional)) : "") + `</div>` +
+    `<div><div class="k">Costs &amp; margin</div>${brow("Commissions", s.trades ? fmtUsd(-s.commission_total) : "$" + c.fut_commission + " / contract")}` +
+    brow("Slippage", c.fut_slip_ticks ? `${c.fut_slip_ticks} tick${+c.fut_slip_ticks === 1 ? "" : "s"} each way` : "none") +
+    brow("Margin", fmtUsd0(margin)) + (ret !== null ? brow("Return on margin", `<span class="${cls(ret)}">${ret >= 0 ? "+" : "−"}${Math.abs(ret).toFixed(0)}%</span>`) : "") + `</div>`;
 }
 const REASON = { target: "Target", stop: "Stop", eod: "End of day" };
 function renderTrades() {
@@ -1082,7 +1140,7 @@ function renderTrades() {
       <td><span class="sub">${esc(tr.exit_time)}</span>${tr.exit.toFixed(2)}</td>
       <td class="l">${REASON[tr.reason] || esc(tr.reason)}</td>
       <td class="${cls(tr.r_multiple)}">${fmtR(tr.r_multiple)}</td>
-      <td class="${cls(tr.pnl)}"><span class="sub">${(tr.qty ?? 0).toLocaleString()} sh</span>${fmtUsd(tr.pnl)}</td></tr>`).join("")
+      <td class="${cls(tr.pnl)}"><span class="sub">${tr.points != null ? (tr.points >= 0 ? "+" : "−") + Math.abs(tr.points).toFixed(2) + " pts" : (tr.qty ?? 0).toLocaleString() + " sh"}</span>${fmtUsd(tr.pnl)}</td></tr>`).join("")
     || `<tr><td class="l faint" colspan="8">No trades with these rules.</td></tr>`;
   t.tBodies[0].querySelectorAll("tr[data-i]").forEach(row => row.onclick = () => selectTrade(+row.dataset.i, true));
 }
@@ -1448,6 +1506,8 @@ $("pp_toggle").onclick = async () => {
     await busy($("pp_toggle"), "Stopping…", async () => { await call("/api/paper/stop", {}); await new Promise(r => setTimeout(r, 500)); });
     pollPaper(); refreshStatus(); return;
   }
+  if ($("c_size_mode").value === "futures")
+    return showErr("pp_err", "Futures are backtest-only: Alpaca's paper account trades shares, not futures. Set Trade size to Dollars or Shares to paper trade " + ($("c_symbol").value || "SPY").toUpperCase() + ".");
   if (ppMode === "orders" && !confirm("Place PAPER orders (fake money) on your Alpaca paper account when the rules signal?")) return;
   try { await call("/api/paper/start", { config: readCfg(), dry_run: ppMode === "dry", feed: $("pp_feed").value }); toast("Paper trader started"); pollPaper(); refreshStatus(); }
   catch (e) { showErr("pp_err", e); }

@@ -69,24 +69,28 @@ from datetime import time as dtime
 # to the US Eastern rules (DST 2nd Sunday of March to 1st Sunday of November).
 # --------------------------------------------------------------------------
 
-class _USEastern(tzinfo):
-    @staticmethod
-    def _dst_bounds_utc(year):
+class _USZone(tzinfo):
+    """A US time zone with today's DST rules; std = hours behind UTC in winter (-5 New York)."""
+
+    def __init__(self, std, names):
+        self.std, self.names = std, names
+
+    def _dst_bounds_utc(self, year):
         mar1 = datetime(year, 3, 1)
         second_sun = mar1 + timedelta(days=(6 - mar1.weekday()) % 7 + 7)
         nov1 = datetime(year, 11, 1)
         first_sun = nov1 + timedelta(days=(6 - nov1.weekday()) % 7)
-        return second_sun + timedelta(hours=7), first_sun + timedelta(hours=6)
+        return second_sun + timedelta(hours=2 - self.std), first_sun + timedelta(hours=1 - self.std)
 
     def _is_dst_local(self, dt):
         naive = dt.replace(tzinfo=None)
         start, end = self._dst_bounds_utc(naive.year)
-        return start - timedelta(hours=5) <= naive < end - timedelta(hours=5)
+        return start + timedelta(hours=self.std) <= naive < end + timedelta(hours=self.std)
 
     def utcoffset(self, dt):
         if dt is None:
-            return timedelta(hours=-5)
-        return timedelta(hours=-4) if self._is_dst_local(dt) else timedelta(hours=-5)
+            return timedelta(hours=self.std)
+        return timedelta(hours=self.std + (1 if self._is_dst_local(dt) else 0))
 
     def dst(self, dt):
         if dt is None:
@@ -94,20 +98,25 @@ class _USEastern(tzinfo):
         return timedelta(hours=1) if self._is_dst_local(dt) else timedelta(0)
 
     def tzname(self, dt):
-        return "EDT" if self.dst(dt) else "EST"
+        return self.names[1] if self.dst(dt) else self.names[0]
 
     def fromutc(self, dt):
         naive = dt.replace(tzinfo=None)
         start, end = self._dst_bounds_utc(naive.year)
-        off = timedelta(hours=-4) if start <= naive < end else timedelta(hours=-5)
+        off = timedelta(hours=self.std + (1 if start <= naive < end else 0))
         return (naive + off).replace(tzinfo=self)
 
 
 try:
     from zoneinfo import ZoneInfo
     ET = ZoneInfo("America/New_York")
+    CT = ZoneInfo("America/Chicago")
 except Exception:  # no tz database (typical on Windows without tzdata)
-    ET = _USEastern()
+    ET = _USZone(-5, ("EST", "EDT"))
+    CT = _USZone(-6, ("CST", "CDT"))
+
+# Time zones a data file's plain (offset-less) times can be in. Results are always New York time.
+CSV_ZONES = {"ny": ET, "chicago": CT, "utc": timezone.utc}
 
 ONE_MIN = timedelta(minutes=1)
 
@@ -129,6 +138,18 @@ STRATEGIES = {
 }
 
 
+# Futures contracts the app knows. point = $ per 1.00 point, tick = smallest price step,
+# commission = typical all-in $ per contract round trip, margin = rough overnight margin per
+# contract (it changes often and day-trade margin at many brokers is far lower),
+# etf/ratio = the ETF that tracks it and about how many futures points one $1 of it is.
+FUTURES = {
+    "ES":  {"name": "E-mini S&P 500",       "point": 50.0, "tick": 0.25, "commission": 4.5, "margin": 25000.0, "etf": "SPY", "ratio": 10.0},
+    "MES": {"name": "Micro E-mini S&P 500", "point": 5.0,  "tick": 0.25, "commission": 1.5, "margin": 2500.0,  "etf": "SPY", "ratio": 10.0},
+    "NQ":  {"name": "E-mini Nasdaq-100",    "point": 20.0, "tick": 0.25, "commission": 4.5, "margin": 35000.0, "etf": "QQQ", "ratio": 41.0},
+    "MNQ": {"name": "Micro E-mini Nasdaq-100", "point": 2.0, "tick": 0.25, "commission": 1.5, "margin": 3500.0, "etf": "QQQ", "ratio": 41.0},
+}
+
+
 @dataclass
 class Config:
     strategy: str = "orb"           # "orb" or "tjr"
@@ -140,9 +161,21 @@ class Config:
     max_trades_per_day: int = 1
     long_only: bool = False
     qty: int = 1                    # shares per trade (size_mode "shares")
-    size_mode: str = "shares"       # "shares" = fixed qty, "dollars" = trade_dollars worth of shares
+    size_mode: str = "shares"       # "shares" = fixed qty, "dollars" = trade_dollars worth of shares,
+                                    # "futures" = fut_contracts futures contracts (backtest only)
     trade_dollars: float = 10000.0  # $ put into each trade when size_mode is "dollars"
     slippage: float = 0.0           # backtest only: $ per share lost on entry AND on exit
+    # --- futures mode (size_mode "futures", backtest only) ---
+    fut_contract: str = "MES"       # label: ES, MES, NQ, MNQ (see FUTURES for their specs)
+    fut_contracts: int = 1          # contracts per trade
+    fut_data: str = "etf"           # "etf" = SPY/QQQ bars converted to futures points,
+                                    # "futures" = the data file holds the futures prices themselves
+    fut_ratio: float = 10.0         # futures points per $1 of the ETF ("etf" data only)
+    fut_point_value: float = 5.0    # $ per 1.00 point per contract
+    fut_tick: float = 0.25          # minimum price step, in points
+    fut_commission: float = 1.5     # $ per contract for the round trip (in and out), fees included
+    fut_slip_ticks: float = 0.0     # ticks lost on entry AND on exit
+    fut_margin: float = 2500.0      # $ per contract the broker holds (only shown, never used in P&L)
     # --- opening range breakout ---
     range_minutes: int = 15
     confirm_minutes: int = 5
@@ -201,20 +234,53 @@ class Config:
             raise ValueError("reward:risk must be above 0")
         if self.qty < 1 or self.max_trades_per_day < 1:
             raise ValueError("qty and max trades must be at least 1")
-        if self.size_mode not in ("shares", "dollars"):
-            raise ValueError("size_mode must be 'shares' or 'dollars'")
+        if self.size_mode not in ("shares", "dollars", "futures"):
+            raise ValueError("size_mode must be 'shares', 'dollars' or 'futures'")
+        if self.size_mode == "futures":
+            if self.fut_data not in ("etf", "futures"):
+                raise ValueError("fut_data must be 'etf' or 'futures'")
+            if self.fut_contracts < 1:
+                raise ValueError("trade at least 1 contract")
+            if not (self.fut_point_value > 0 and self.fut_tick > 0):
+                raise ValueError("point value and tick size must be above 0")
+            if self.fut_data == "etf" and not self.fut_ratio > 0:
+                raise ValueError("the points per $1 of the ETF must be above 0")
+            if self.fut_commission < 0 or self.fut_slip_ticks < 0 or self.fut_margin < 0:
+                raise ValueError("commission, slippage and margin can't be negative")
         if self.size_mode == "dollars" and not self.trade_dollars > 0:
             raise ValueError("the dollar amount per trade must be above 0")
         if self.strategy == "tjr" and not (self.tjr_use_pd or self.tjr_use_pm):
             raise ValueError("pick at least one liquidity source (previous day or premarket)")
 
+    @property
+    def is_fut(self):
+        return self.size_mode == "futures"
+
+    @property
+    def fut_mult(self):
+        """Futures points per 1.00 of the data's price (1 when the data already is futures)."""
+        return self.fut_ratio if self.fut_data == "etf" else 1.0
+
+    def snap(self, px):
+        """Round a price to the futures tick grid (a no-op outside futures mode). With ETF data
+        the grid is the tick translated back into ETF dollars, e.g. 0.25 / 10 = $0.025 of SPY."""
+        if not self.is_fut or px is None:
+            return px
+        grid = self.fut_tick / self.fut_mult
+        return round(round(px / grid) * grid, 6)
+
     def shares_at(self, price):
-        """Whole shares for one trade entered at `price`."""
+        """Whole shares (or contracts in futures mode) for one trade entered at `price`."""
+        if self.is_fut:
+            return self.fut_contracts
         if self.size_mode == "dollars":
             return int(self.trade_dollars // price) if price > 0 else 0
         return self.qty
 
     def size_text(self):
+        if self.is_fut:
+            n = self.fut_contracts
+            return f"{n} {self.fut_contract} contract{'s' if n != 1 else ''} per trade"
         return (f"${self.trade_dollars:,.0f} per trade" if self.size_mode == "dollars"
                 else f"{self.qty} share{'s' if self.qty != 1 else ''} per trade")
 
@@ -244,11 +310,14 @@ def hm(s: str) -> dtime:
     return dtime(int(h), int(m))
 
 
-def parse_ts(s: str) -> datetime:
+def parse_ts(s: str, zone=None) -> datetime:
+    """An ISO time as New York time. Times without an offset are in `zone` (New York by default)."""
     s = s.strip().replace("Z", "+00:00")
     dt = datetime.fromisoformat(s)
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=ET)
+        if zone is None or zone is ET:
+            return dt.replace(tzinfo=ET)
+        return dt.replace(tzinfo=zone).astimezone(ET)
     return dt.astimezone(ET)
 
 
@@ -518,11 +587,22 @@ class TjrDay:
                 "bos_time": end.strftime("%H:%M"), "liq": self.liquidity()}
 
 
-def make_day(cfg: Config, day: date, prev=None):
-    """The strategy object for one trading day. prev = (high, low) of the previous session."""
+def make_day(cfg: Config, day: date, prev=None, overnight=None):
+    """The strategy object for one trading day. prev = (high, low) of the previous session;
+    overnight = (high, low) of the evening before (futures data only)."""
     if cfg.strategy == "tjr":
-        return TjrDay(cfg, day, *(prev or (None, None)))
+        t = TjrDay(cfg, day, *(prev or (None, None)))
+        if overnight_session(cfg):
+            # Futures trade overnight: "premarket" is the whole Globex night (18:00 to the open)
+            t.pm_start = datetime.combine(day, dtime(0, 0), ET)
+            if overnight:
+                t.pm_hi, t.pm_lo = overnight
+        return t
     return OrbDay(cfg, day)
+
+
+def overnight_session(cfg):
+    return cfg.is_fut and cfg.fut_data == "futures"
 
 
 def plan(strat, sig):
@@ -560,19 +640,21 @@ _TS_FORMATS = ("%m/%d/%Y %H:%M", "%m/%d/%Y %H:%M:%S", "%m/%d/%Y %I:%M %p", "%m/%
                "%d.%m.%Y %H:%M:%S.%f", "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%Y%m%d %H:%M:%S", "%Y%m%d %H%M%S")
 
 
-def _parse_any_ts(s: str) -> datetime:
-    """ISO times, Unix seconds/milliseconds (UTC), or common spreadsheet formats (New York time)."""
+def _parse_any_ts(s: str, zone=None) -> datetime:
+    """ISO times, Unix seconds/milliseconds (UTC), or common spreadsheet formats (in `zone`,
+    New York by default), returned as New York time."""
     s = s.strip().strip('"')
     if s.replace(".", "", 1).isdigit() and len(s) >= 9:
         v = float(s)
         return datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc).astimezone(ET)
     try:
-        return parse_ts(s)
+        return parse_ts(s, zone)
     except ValueError:
         pass
     for fmt in _TS_FORMATS:
         try:
-            return datetime.strptime(s, fmt).replace(tzinfo=ET)
+            dt = datetime.strptime(s, fmt)
+            return dt.replace(tzinfo=ET) if zone is None or zone is ET else dt.replace(tzinfo=zone).astimezone(ET)
         except ValueError:
             continue
     raise ValueError(f"unrecognised time '{s}'")
@@ -582,10 +664,14 @@ def _num(s):
     return float(str(s).strip().replace("$", "").replace(",", ""))
 
 
-def load_csv(path: str):
+def load_csv(path: str, tz: str = "ny"):
     """1-minute bars from a CSV. Accepts most exports: comma/semicolon/tab separated, any letter
     case, a byte-order mark, separate date and time columns, Unix timestamps, $ signs.
+    tz: the zone of times written without an offset ("ny", "chicago" or "utc").
     Raises ValueError saying what's wrong if it can't find bars."""
+    zone = CSV_ZONES.get(tz)
+    if zone is None:
+        raise ValueError("tz must be one of: " + ", ".join(CSV_ZONES))
     with open(path, "rb") as f:
         raw = f.read()
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
@@ -626,7 +712,7 @@ def load_csv(path: str):
         try:
             ts = (row[names.index("date")].strip() + " " + row[names.index("time")].strip()) if split_dt else row[col["ts"]]
             vol = col.get("volume")
-            bars.append(Bar(_parse_any_ts(ts), _num(row[col["open"]]), _num(row[col["high"]]),
+            bars.append(Bar(_parse_any_ts(ts, zone), _num(row[col["open"]]), _num(row[col["high"]]),
                             _num(row[col["low"]]), _num(row[col["close"]]),
                             _num(row[vol]) if vol is not None and vol < len(row) and row[vol].strip() else 0.0))
         except (ValueError, IndexError) as e:
@@ -664,14 +750,19 @@ def backtest(cfg: Config, bars, start: date = None, end: date = None):
     """Returns (trades, skipped_counts, n_days, n_no_signal_days)."""
     days = group_days(bars)
     trades, skipped, n_days, no_signal = [], {}, 0, 0
-    prev = None
+    prev = eve = None
+    night = overnight_session(cfg)
+    snap = cfg.snap
     for day, dbars in days.items():
         this_hilo = session_hilo(dbars, cfg.session_open)
+        overnight, eve = eve, _evening_hilo(dbars) if night else None
+        if night and this_hilo is None:      # e.g. Sunday evening: only night-session bars
+            continue
         if (start and day < start) or (end and day > end):
             prev = this_hilo or prev
             continue
         n_days += 1
-        strat = make_day(cfg, day, prev)
+        strat = make_day(cfg, day, prev, overnight)
         prev = this_hilo or prev
         flatten = datetime.combine(day, hm(cfg.flatten_time), ET)
         pos, pending = None, None
@@ -683,22 +774,26 @@ def backtest(cfg: Config, bars, start: date = None, end: date = None):
             if pending and pos is None:
                 side = pending["side"]
                 if pending["type"] == "market":
-                    lv = strat.levels(side, b.o)
+                    px = snap(b.o)
+                    lv = strat.levels(side, px)
                     if lv and b.t < flatten:
-                        stop, target, risk = lv
-                        pos = dict(pending, entry=b.o, entry_time=b.t, stop=stop, target=target, risk=risk,
-                                   qty=cfg.shares_at(b.o))
+                        stop, target = snap(lv[0]), snap(lv[1])
+                        risk = (px - stop) if side == "long" else (stop - px)
+                        if risk > 0:
+                            pos = dict(pending, entry=px, entry_time=b.t, stop=stop, target=target, risk=risk,
+                                       qty=cfg.shares_at(px))
                     pending = None
                 elif b.t >= pending["expires"] or b.t >= flatten:
                     pending = None                                    # limit order expired
                 else:
-                    L, stop, target = pending["price"], pending["stop"], pending["target"]
+                    L, stop, target = snap(pending["price"]), snap(pending["stop"]), snap(pending["target"])
                     touched = b.h >= L if side == "short" else b.l <= L
                     if touched:
                         px = max(L, b.o) if side == "short" else min(L, b.o)
                         risk = (stop - px) if side == "short" else (px - stop)
                         if risk > 0:
-                            pos = dict(pending, entry=px, entry_time=b.t, risk=risk, qty=cfg.shares_at(px))
+                            pos = dict(pending, entry=px, entry_time=b.t, risk=risk, stop=stop, target=target,
+                                       qty=cfg.shares_at(px))
                             limit_fill = True
                         pending = None
                     elif (side == "short" and b.l <= target) or (side == "long" and b.h >= target):
@@ -743,8 +838,25 @@ def backtest(cfg: Config, bars, start: date = None, end: date = None):
     return trades, skipped, n_days, no_signal
 
 
+def _evening_hilo(bars):
+    """High/low of the bars from 16:00 on (the start of a futures night session)."""
+    ev = [b for b in bars if b.t.time() >= dtime(16, 0)]
+    return (max(b.h for b in ev), min(b.l for b in ev)) if ev else None
+
+
 def close_trade(cfg, pos, exit_px, exit_time, reason):
     d = 1 if pos["side"] == "long" else -1
+    exit_px = cfg.snap(exit_px)
+    fut = None
+    if cfg.is_fut:
+        m, n = cfg.fut_mult, pos.get("qty", cfg.fut_contracts)
+        pts = (exit_px - pos["entry"]) * d * m - 2 * cfg.fut_slip_ticks * cfg.fut_tick
+        per = pts * cfg.fut_point_value - cfg.fut_commission           # $ per contract
+        risk_usd = pos["risk"] * m * cfg.fut_point_value
+        fut = {"points": round(pts, 2), "r": round(per / risk_usd, 3), "pnl": round(per * n, 2),
+               "fut_entry": round(pos["entry"] * m, 2), "fut_exit": round(exit_px * m, 2),
+               "risk_pts": round(pos["risk"] * m, 2), "commission": round(cfg.fut_commission * n, 2),
+               "notional": round(pos["entry"] * m * cfg.fut_point_value * n, 2)}
     move = (exit_px - pos["entry"]) * d - 2 * cfg.slippage
     r4 = lambda v: round(v, 4) if isinstance(v, (int, float)) else v  # noqa: E731
     t = {
@@ -762,6 +874,9 @@ def close_trade(cfg, pos, exit_px, exit_time, reason):
         "qty": pos.get("qty", cfg.qty),
         "pnl": round(move * pos.get("qty", cfg.qty), 2),
     }
+    if fut:
+        t["r_multiple"], t["pnl"] = fut.pop("r"), fut.pop("pnl")
+        t.update(fut)
     if cfg.strategy == "tjr":
         liq = pos.get("liq") or {}
         t.update({k: r4(pos.get(k)) for k in ("level_name", "level", "sweep_extreme", "sweep_time",
@@ -818,6 +933,13 @@ def stats(trades):
         "too_small": sum(1 for t in trades if not t.get("qty", 1)),
         "avg_qty": sum(t.get("qty", 0) for t in trades) / len(trades),
     })
+    if "points" in trades[0]:
+        out.update({
+            "total_points": sum(t["points"] for t in trades),
+            "commission_total": sum(t["commission"] for t in trades),
+            "avg_notional": sum(t["notional"] for t in trades) / len(trades),
+            "avg_risk_pts": sum(t["risk_pts"] for t in trades) / len(trades),
+        })
     for name in ("long", "short"):
         g = [t["r_multiple"] for t in trades if t["side"] == name]
         if g:
@@ -847,7 +969,16 @@ def summarize(trades, skipped, n_days, cfg, no_signal=0):
         if name in s:
             g = s[name]
             print(f"  {name.title()}: {g['trades']} trades, {g['win_rate']:.1f}% wins, {g['total_r']:+.2f}R")
-    print(f"P&L at {cfg.size_text()}: {s['pnl']:+,.2f}  (max drawdown ${s['max_dd_pnl']:,.2f}, before commissions)")
+    if cfg.is_fut:
+        print(f"P&L at {cfg.size_text()}: {s['pnl']:+,.2f}  (max drawdown ${s['max_dd_pnl']:,.2f}, "
+              f"after ${s['commission_total']:,.2f} commissions)  |  {s['total_points']:+,.2f} points")
+        print(f"  Futures: ${cfg.fut_point_value:g}/point, tick {cfg.fut_tick:g}, "
+              + (f"converted from {cfg.symbol} at {cfg.fut_ratio:g} points per $1" if cfg.fut_data == "etf"
+                 else "futures price data")
+              + f", slippage {cfg.fut_slip_ticks:g} tick(s) each way, average contract value "
+              f"${s['avg_notional']:,.0f}, margin about ${cfg.fut_margin * cfg.fut_contracts:,.0f}")
+    else:
+        print(f"P&L at {cfg.size_text()}: {s['pnl']:+,.2f}  (max drawdown ${s['max_dd_pnl']:,.2f}, before commissions)")
     if s.get("too_small"):
         print(f"  {s['too_small']} trade(s) had $0 P&L: the amount was less than one share")
 
@@ -926,12 +1057,17 @@ def download_csv(symbol, start: date, end: date, out_path, feed="iex", progress=
     if e <= s:
         raise ValueError("That date range has no finished trading data yet. Pick dates in the past.")
     bars = fetch_bars(symbol.upper(), s, e, feed, progress)
+    write_csv(bars, out_path)
+    return len(bars)
+
+
+def write_csv(bars, out_path):
+    """Save bars in the app's own format (ISO times with their New York offset)."""
     with open(out_path, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["timestamp", "open", "high", "low", "close", "volume"])
         for b in bars:
             w.writerow([b.t.isoformat(), b.o, b.h, b.l, b.c, b.v])
-    return len(bars)
 
 
 def cmd_download(a):
@@ -964,6 +1100,9 @@ class PaperTrader:
 
     def __init__(self, cfg: Config, dry_run=False, feed="iex", log_path="orb_paper_log.txt",
                  on_log=None):
+        if cfg.is_fut:
+            raise ValueError("Futures mode is for backtests only: Alpaca paper trades shares. "
+                             "Set Trade size to a dollar amount or shares to paper trade.")
         self.cfg, self.dry_run, self.feed = cfg, dry_run, feed
         self.log_path, self.on_log = log_path, on_log
         self._stop = threading.Event()
@@ -1315,6 +1454,14 @@ def build_parser():
     g.add_argument("--dollars", type=float, default=0.0,
                    help="put this many $ into each trade instead of a fixed --qty")
     g.add_argument("--slippage", type=float, default=0.0, help="backtest: $/share lost per side")
+    f = strat.add_argument_group("futures (backtest only)")
+    f.add_argument("--futures", choices=list(FUTURES), help="size trades in contracts of this future")
+    f.add_argument("--contracts", type=int, default=1)
+    f.add_argument("--fut-data", choices=["etf", "futures"], default="etf",
+                   help="etf = convert SPY/QQQ moves to futures points; futures = the CSV is futures prices")
+    f.add_argument("--ratio", type=float, help="futures points per $1 of the ETF (default: the contract's)")
+    f.add_argument("--commission", type=float, help="$ per contract round trip (default: the contract's)")
+    f.add_argument("--slip-ticks", type=float, default=0.0, help="ticks lost on entry and again on exit")
     o = strat.add_argument_group("opening range breakout")
     o.add_argument("--range-minutes", type=int, default=15)
     o.add_argument("--confirm-minutes", type=int, default=5, help="1 = enter on any 1m close")
@@ -1362,6 +1509,13 @@ def config_from(a) -> Config:
                  tjr_tf=a.tjr_tf, tjr_use_pd=not a.tjr_no_prev_day, tjr_use_pm=not a.tjr_no_premarket,
                  tjr_swing=a.tjr_swing, tjr_bos_within=a.tjr_bos_within, tjr_entry=a.tjr_entry,
                  tjr_expiry=a.tjr_expiry, tjr_stop_buffer=a.tjr_stop_buffer)
+    if getattr(a, "futures", None):
+        spec = FUTURES[a.futures]
+        cfg.size_mode, cfg.fut_contract, cfg.fut_contracts = "futures", a.futures, a.contracts
+        cfg.fut_data, cfg.fut_point_value, cfg.fut_tick = a.fut_data, spec["point"], spec["tick"]
+        cfg.fut_ratio = a.ratio if a.ratio else spec["ratio"]
+        cfg.fut_commission = spec["commission"] if a.commission is None else a.commission
+        cfg.fut_slip_ticks, cfg.fut_margin = a.slip_ticks, spec["margin"]
     cfg.validate()
     return cfg
 

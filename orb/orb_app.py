@@ -259,22 +259,47 @@ def start_download(body):
     return {"ok": True, "file": name}
 
 
-def save_upload(name, raw):
+def save_upload(name, raw, tz="ny"):
+    """Save an uploaded CSV. tz = the zone its plain times are in; anything but New York is
+    rewritten with New York times so every later read gets them right."""
+    if tz not in ob.CSV_ZONES:
+        raise ValueError("Unknown time zone.")
     name = safe_name(name)
     path = os.path.join(DATA_DIR, name)
     tmp = path + ".part"
     with open(tmp, "wb") as f:
         f.write(raw)
     try:
-        bars = ob.load_csv(tmp)
+        bars = ob.load_csv(tmp, tz)
+        if tz != "ny":
+            ob.write_csv(bars, tmp)
     except Exception as e:
         os.remove(tmp)
         msg = str(e)
         raise ValueError(f"Couldn't use that file: {msg[:1].lower() + msg[1:]}. It needs 1-minute bars with "
                          "columns for time, open, high, low and close (volume optional).")
     os.replace(tmp, path)
+    with STATE.lock:
+        STATE.cache.pop(path, None)
     STATE.bars_for(name)
     return {"ok": True, "file": name, "bars": len(bars)}
+
+
+def retime_file(body):
+    """Re-read a saved file whose plain times are in another zone (Android uploads, which
+    can't pass the zone along with the file). Times that already carry an offset are kept."""
+    tz = body.get("tz") or "ny"
+    if tz not in ob.CSV_ZONES:
+        raise ValueError("Unknown time zone.")
+    path = data_path(body.get("file"))
+    bars = ob.load_csv(path, tz)
+    tmp = path + ".part"
+    ob.write_csv(bars, tmp)
+    os.replace(tmp, path)
+    with STATE.lock:
+        STATE.cache.pop(path, None)
+    STATE.bars_for(os.path.basename(path))
+    return {"ok": True, "file": os.path.basename(path), "bars": len(bars)}
 
 
 def paper_running():
@@ -342,7 +367,7 @@ def forget_keys():
 def status():
     return {"keys": ob.have_keys(), "key_hint": key_hint(), "key_source": KEY_SOURCE,
             "files": list_files(), "download": STATE.download, "paper_running": paper_running(),
-            "defaults": asdict(ob.Config())}
+            "defaults": asdict(ob.Config()), "futures": ob.FUTURES}
 
 
 # --------------------------------------------------------------------------
@@ -417,12 +442,13 @@ def route(method, path, raw):
                 return 404, {"error": "not found"}
             return 200, gets[u.path]()
         if u.path == "/api/upload":
-            return 200, save_upload(q.get("name"), raw)
+            return 200, save_upload(q.get("name"), raw, q.get("tz") or "ny")
         body = json.loads(raw or b"{}")
         routes = {
             "/api/backtest": lambda: run_backtest(body),
             "/api/sweep": lambda: run_sweep(body),
             "/api/download": lambda: start_download(body),
+            "/api/retime": lambda: retime_file(body),
             "/api/keys": lambda: set_keys(body),
             "/api/keys/forget": forget_keys,
             "/api/delete": lambda: (os.remove(data_path(body.get("file"))), {"ok": True})[1],

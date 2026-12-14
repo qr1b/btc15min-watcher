@@ -35,6 +35,15 @@ Pick one at the top of the rules panel. Results, Compare and Paper trade all use
 
   TJR trades forex and futures by feel, so no rule set matches him exactly. Every step above is a setting you can change. Downloaded data includes premarket bars; an uploaded CSV without them can only use the previous day's levels.
 
+## Futures (backtests only)
+
+Set **Trade size** to **Futures** to see results in ES, MES, NQ or MNQ contracts. Picking a contract fills in its point value ($50, $5, $20, $2), tick size (0.25) and typical commission and margin. You can change any of them under More rules.
+
+- **SPY, converted:** run the rules on SPY (or QQQ) data and turn each move into futures points. A $1 SPY move is about 10 ES points, which is $500 on ES or $50 on MES; QQQ to NQ is about 41 points per $1. Intraday they move almost together, so this is a close estimate. The breakout candles and opening range won't match the futures chart exactly.
+- **Futures prices:** upload 1-minute ES or NQ data, for example from Databento, FirstRate Data, NinjaTrader or TradingView, and choose its time zone (often Chicago). Entries, stops and exits then happen on the real futures prices. For TJR, "premarket" becomes the whole overnight session (6 pm to the open).
+
+In both modes, prices are rounded to the tick, and slippage (in ticks) and commission per contract come out of every trade. The results show points, P&L after costs, contract value and return on margin. Alpaca can't paper trade futures, so Paper trade still needs Dollars or Shares.
+
 ## Use it
 
 1. **Setup & data:** paste your Alpaca paper API keys (make them on the Paper Trading dashboard at alpaca.markets), then download 1-minute bars (for example SPY for the last year) or upload your own CSV.
