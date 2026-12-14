@@ -104,7 +104,7 @@ li{margin:3px 0}
     <div class="chips" style="margin-top:8px" id="rangeChips">
       <button class="chip" data-r="3m">3 months</button>
       <button class="chip" data-r="1y">1 year</button>
-      <button class="chip" data-r="3y">3 years</button>
+      <button class="chip" data-r="6m">6 months</button>
       <button class="chip" data-r="all">All</button>
     </div>
   </div>
@@ -185,7 +185,7 @@ li{margin:3px 0}
       <button class="pri" id="swRun" style="align-self:flex-end">Run sweep</button>
     </div>
     <div class="scroll" id="swOut"></div>
-    <p class="hint warn" style="margin-top:10px">⚠ The best cell here is picked with hindsight. Check it still holds on dates you did not tune it on (for example tune on the long history, then check on the futures data) before trusting it.</p>
+    <p class="hint warn" style="margin-top:10px">⚠ The best cell here is picked with hindsight. Check it still holds on dates you did not tune it on (for example tune on the 1-year data, then check on the futures data) before trusting it.</p>
   </div>
 </section>
 
@@ -422,7 +422,7 @@ const $ = id => document.getElementById(id);
 const N = window.N;
 const DATASETS = {
   nq: {name: 'NQ futures', file: 'nq_5m.csv', live: 'nq_live.csv', src: 'CME E-mini Nasdaq-100 futures, continuous front month (Yahoo Finance NQ=F)'},
-  ndx: {name: 'Nasdaq-100, since 2018', file: 'ndx_5m.csv', src: 'Nasdaq-100 index CFD (Dukascopy USATECHIDXUSD). It moves with NQ futures point for point, offset by the futures premium, so it stands in for the years that free futures data doesn\'t cover.'}
+  ndx: {name: 'Nasdaq-100, 1 year', file: 'ndx_5m.csv', src: 'Nasdaq-100 index CFD (Dukascopy USATECHIDXUSD). It moves with NQ futures point for point, offset by the futures premium, so it covers the full year that free futures data (60 days) doesn\'t.'}
 };
 const DEFAULTS = {ds: 'nq', range: 'all', from: '', to: '', orMin: 15, entry: 'stop', buf: 1, dir: 'both', maxTrades: 1, lastEntry: '12:00', stop: 'range', stopPts: 20, tgtR: 2, beR: 0, flat: '16:00', minW: 0, maxW: 0, contract: 'NQ', qty: 1, comm: 4, slip: 1, capital: 50000, dows: [false, true, true, true, true, true, false]};
 let S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('orb') || '{}'));
@@ -481,7 +481,7 @@ function applyRange(days) {
   const first = days[0].ymd, lastD = days[days.length - 1].ymd;
   if (S.range !== 'custom') {
     const end = new Date(ymdToIso(lastD) + 'T00:00:00Z');
-    const back = {'3m': [0, 3], '1y': [1, 0], '3y': [3, 0]}[S.range];
+    const back = {'3m': [0, 3], '1y': [1, 0], '6m': [0, 6]}[S.range];
     let start = first;
     if (back) { end.setUTCFullYear(end.getUTCFullYear() - back[0]); end.setUTCMonth(end.getUTCMonth() - back[1]); start = Math.max(first, isoToYmd(end.toISOString().slice(0, 10))); }
     S.from = ymdToIso(start); S.to = ymdToIso(lastD);

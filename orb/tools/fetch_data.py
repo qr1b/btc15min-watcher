@@ -5,7 +5,7 @@ Writes two files under orb/data (bundled into the APK):
   nq_5m.csv   CME E-mini Nasdaq-100 futures (Yahoo Finance NQ=F, continuous front month).
               Yahoo only serves the last 60 days of 5-minute bars, so every run merges
               the new days into the file and the history grows week by week.
-  ndx_5m.csv  Nasdaq-100 index CFD from Dukascopy (USATECHIDXUSD), back to 2018.
+  ndx_5m.csv  Nasdaq-100 index CFD from Dukascopy (USATECHIDXUSD), the past year (kept as it grows).
               It tracks the futures tick for tick (offset by the futures basis), so it
               gives years of history that free futures data does not.
 
@@ -31,7 +31,7 @@ DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 OPEN, CLOSE = 9 * 60 + 30, 16 * 60
 DUKA_SYMBOL = "USATECHIDXUSD"
-DUKA_START = dt.date(2018, 1, 1)
+DUKA_START = dt.date.today() - dt.timedelta(days=366)  # one year of history
 DUKA_BUDGET = float(os.environ.get("DUKA_MINUTES", "15")) * 60  # per run; later runs fetch the rest
 HEADER = "date,time,open,high,low,close,volume"
 
