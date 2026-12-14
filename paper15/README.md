@@ -104,6 +104,14 @@ Each row shows both results, and rows that made money on both (with 30+ training
 tagged **Held up**. You can rank by the test result, but that re-uses the test days for choosing, so prefer
 settings that do well on both.
 
+**Speed.** History is downloaded once and kept in Room, so only new markets are fetched on later runs.
+Kalshi candles and Coinbase prices download side by side, a few requests at a time, paced to Kalshi's
+request budget (a rate-limited request is retried after the wait Kalshi reports). The replay builds each
+market's snapshots once and shares them across the whole grid, skips minutes before the time rule allows
+an entry, and checks rules without building the explanation text the Auto screen shows. On a 4-core
+machine, 30 days (2,849 markets) × 7,000 settings went from 191 s to about 5 s with identical results.
+`./gradlew :core:run --args="bench 30"` measures it (and caches history in `core/build/history-cache.json`).
+
 **Limitations** (also shown in the app): one decision per minute at candle-close quotes, so moves
 inside a minute are missed, including a gap through a stop level. That is why the average stopped loss below is larger than
 $20. The cushion uses Coinbase, not BRTI.
@@ -138,6 +146,7 @@ Needs JDK 17+ and the Android SDK (platform `android-37.2`, build-tools 37).
 ./gradlew :core:test :app:testDebugUnitTest   # unit tests
 ./gradlew :core:run --args="live"     # parse the current market, book, BTC and last result
 ./gradlew :core:run --args="backtest 7"       # the comparison above
+./gradlew :core:run --args="bench 30"         # time the history load and a 7,000-setting optimizer run
 ./gradlew :app:testDebugUnitTest -Pscreenshots --tests '*ScreenshotTest*'   # re-render docs/screens (live network)
 ```
 

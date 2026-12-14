@@ -84,6 +84,7 @@ open class KalshiApi(private val http: Http = Http(), private val base: String =
     /** 1-minute candles for several markets at once (batch endpoint). */
     suspend fun candles(tickers: List<String>, startTs: Long, endTs: Long): Map<String, List<KCandle>> {
         if (tickers.isEmpty()) return emptyMap()
+        batchPacer.await()
         val url = "$base/markets/candlesticks?market_tickers=${tickers.joinToString(",") { enc(it) }}" +
             "&start_ts=$startTs&end_ts=$endTs&period_interval=1"
         val root = http.getJson(url).obj() ?: return emptyMap()
@@ -102,6 +103,9 @@ open class KalshiApi(private val http: Http = Http(), private val base: String =
         return parseCandles(root?.a("candlesticks"))
     }
 
+    /** Batch candle calls cost 50 of a 600-point budget; about 5 a second stays under it. */
+    private val batchPacer = Pacer(BATCH_INTERVAL_MS)
+
     private suspend fun markets(url: String): List<KMarket> =
         http.getJson(url).obj()?.a("markets")?.mapNotNull { it.obj()?.let(::parseMarket) } ?: emptyList()
 
@@ -109,6 +113,7 @@ open class KalshiApi(private val http: Http = Http(), private val base: String =
         const val BASE = "https://api.elections.kalshi.com/trade-api/v2"
         const val SERIES = "KXBTC15M"
         const val PACE_MS = 80L
+        const val BATCH_INTERVAL_MS = 210L
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 

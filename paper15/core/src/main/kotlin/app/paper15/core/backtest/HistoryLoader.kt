@@ -4,7 +4,14 @@ import app.paper15.core.Side
 import app.paper15.core.net.CoinbaseApi
 import app.paper15.core.net.KCandle
 import app.paper15.core.net.KalshiApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 data class CachedMarket(
     val ticker: String,
@@ -86,44 +93,13 @@ class HistoryLoader(
         }
         val markets = cache.markets(fromTs, toTs)
 
-        // 2. Kalshi candles via the batch endpoint. It caps (tickers x minutes in the window)
-        //    at 10,000, so consecutive markets are grouped to stay under that.
-        val missing = markets.filter { !it.barsLoaded }.sortedBy { it.closeTs }
-        val chunks = batchForCandles(missing)
-        var done = 0
-        for (chunk in chunks) {
-            onProgress(Progress("Kalshi candles", done, missing.size))
-            val start = chunk.minOf { it.openTs } - 60
-            val end = chunk.maxOf { it.closeTs } + 60
-            val got = try {
-                kalshi.candles(chunk.map { it.ticker }, start, end)
-            } catch (e: Exception) {
-                emptyMap()
-            }
-            for (m in chunk) {
-                val c = got[m.ticker] ?: runCatching { kalshi.candles(m.ticker, m.openTs - 60, m.closeTs + 60) }.getOrNull() ?: continue
-                cache.putKalshiBars(m.ticker, c)
-            }
-            done += chunk.size
-            delay(KalshiApi.PACE_MS)
-        }
-
-        // 3. Coinbase minute closes for the whole span, in 300-minute chunks, skipping cached chunks.
-        if (markets.isNotEmpty()) {
-            val spanStart = markets.minOf { it.openTs }
-            val spanEnd = markets.maxOf { it.closeTs }
-            val have = cache.btcCloses(spanStart, spanEnd)
-            val chunks = (spanStart until spanEnd step CoinbaseApi.MAX_CANDLES * 60L).toList()
-            chunks.forEachIndexed { i, s ->
-                val e = minOf(s + CoinbaseApi.MAX_CANDLES * 60L, spanEnd)
-                val expected = ((e - s) / 60).toInt()
-                val cached = have.keys.count { it in (s + 60)..e }
-                if (cached >= expected - 2) return@forEachIndexed
-                onProgress(Progress("Coinbase BTC candles", i, chunks.size))
-                val got = runCatching { coinbase.minuteCloses(s, e - 60) }.getOrDefault(emptyMap())
-                if (got.isNotEmpty()) cache.putBtcCloses(got)
-                delay(120)
-            }
+        // 2 + 3 run side by side: Kalshi candles and Coinbase closes come from different
+        //    hosts. Within each, a few requests are in flight at once; cache writes and
+        //    progress reports go through one lock.
+        val lock = Mutex()
+        coroutineScope {
+            launch { loadKalshiBars(markets, lock, onProgress) }
+            launch { loadBtc(markets, lock, onProgress) }
         }
 
         // 4. Join.
@@ -132,7 +108,69 @@ class HistoryLoader(
         return markets.map { m -> join(m, cache.kalshiBars(m.ticker), btc) }.filter { it.bars.isNotEmpty() }
     }
 
+    /** Kalshi candles via the batch endpoint, which caps tickers x window minutes at 10,000. */
+    private suspend fun loadKalshiBars(markets: List<CachedMarket>, lock: Mutex, onProgress: (Progress) -> Unit) {
+        val missing = markets.filter { !it.barsLoaded }.sortedBy { it.closeTs }
+        if (missing.isEmpty()) return
+        val gate = Semaphore(KALSHI_PARALLEL)
+        var done = 0
+        lock.withLock { onProgress(Progress("Kalshi candles", 0, missing.size)) }
+        coroutineScope {
+            for (chunk in batchForCandles(missing)) launch {
+                val got = gate.withPermit {
+                    val start = chunk.minOf { it.openTs } - 60
+                    val end = chunk.maxOf { it.closeTs } + 60
+                    val batch = try {
+                        kalshi.candles(chunk.map { it.ticker }, start, end)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        emptyMap()
+                    }
+                    chunk.mapNotNull { m ->
+                        val c = batch[m.ticker] ?: runCatching { kalshi.candles(m.ticker, m.openTs - 60, m.closeTs + 60) }.getOrNull()
+                        c?.let { m.ticker to it }
+                    }
+                }
+                lock.withLock {
+                    for ((t, c) in got) cache.putKalshiBars(t, c)
+                    done += chunk.size
+                    onProgress(Progress("Kalshi candles", done, missing.size))
+                }
+            }
+        }
+    }
+
+    /** Coinbase minute closes for the whole span, in 300-minute chunks, skipping cached chunks. */
+    private suspend fun loadBtc(markets: List<CachedMarket>, lock: Mutex, onProgress: (Progress) -> Unit) {
+        if (markets.isEmpty()) return
+        val spanStart = markets.minOf { it.openTs }
+        val spanEnd = markets.maxOf { it.closeTs }
+        val have = lock.withLock { cache.btcCloses(spanStart, spanEnd) }.keys
+        val todo = (spanStart until spanEnd step CoinbaseApi.MAX_CANDLES * 60L).filter { s ->
+            val e = minOf(s + CoinbaseApi.MAX_CANDLES * 60L, spanEnd)
+            have.count { it in (s + 60)..e } < (e - s) / 60 - 2
+        }
+        if (todo.isEmpty()) return
+        val gate = Semaphore(COINBASE_PARALLEL)
+        var done = 0
+        coroutineScope {
+            for (s in todo) launch {
+                val e = minOf(s + CoinbaseApi.MAX_CANDLES * 60L, spanEnd)
+                val got = gate.withPermit {
+                    runCatching { coinbase.minuteCloses(s, e - 60) }.getOrDefault(emptyMap()).also { delay(120) }
+                }
+                lock.withLock {
+                    if (got.isNotEmpty()) cache.putBtcCloses(got)
+                    onProgress(Progress("Coinbase BTC candles", ++done, todo.size))
+                }
+            }
+        }
+    }
+
     companion object {
+        /** Requests in flight at once, per host; both APIs allow well over this rate. */
+        const val KALSHI_PARALLEL = 4
+        const val COINBASE_PARALLEL = 3
         /** A re-run within one market period reuses the cached list as is. */
         const val SLACK_SEC = 900L
 

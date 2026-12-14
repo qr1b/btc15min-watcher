@@ -2,6 +2,9 @@ package app.paper15.core.net
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -16,7 +19,27 @@ import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class HttpException(val code: Int, message: String) : IOException(message)
+/** [retryAfterMs]: how long the server says to wait (Retry-After, or Kalshi's x-ratelimit-reset). */
+class HttpException(val code: Int, message: String, val retryAfterMs: Long? = null) : IOException(message)
+
+/**
+ * Spaces calls at least [intervalMs] apart, across coroutines. Used to stay under a
+ * server's request budget instead of running into it and backing off.
+ */
+class Pacer(private val intervalMs: Long) {
+    private val lock = Mutex()
+    private var nextAt = 0L
+
+    suspend fun await() {
+        val wait = lock.withLock {
+            val now = System.currentTimeMillis()
+            val at = maxOf(now, nextAt)
+            nextAt = at + intervalMs
+            at - now
+        }
+        if (wait > 0) delay(wait)
+    }
+}
 
 /** Small JSON-over-HTTP helper. Public endpoints only; nothing is ever authenticated. */
 class Http(
@@ -35,20 +58,30 @@ class Http(
                     val req = Request.Builder().url(url).header("Accept", "application/json").header("User-Agent", "Paper15/1.0").build()
                     client.newCall(req).execute().use { r ->
                         val body = r.body.string()
-                        if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} for $url: ${body.take(200)}")
+                        if (!r.isSuccessful) {
+                            throw HttpException(r.code, "HTTP ${r.code} for $url: ${body.take(200)}", retryAfterMs(r))
+                        }
                         json.parseToJsonElement(body)
                     }
                 }
             } catch (e: IOException) {
-                val retryable = e !is HttpException || e.code == 429 || e.code >= 500
-                if (!retryable || attempt >= retries) throw e
+                val limited = e is HttpException && e.code == 429
+                val retryable = e !is HttpException || limited || e.code >= 500
+                // A rate limit clears within a second or so: retry soon, a few more times.
+                if (!retryable || attempt >= (if (limited) retries * 2 else retries)) throw e
                 attempt++
-                // Rate limits get a longer back-off than transient network errors.
-                val base = if (e is HttpException && e.code == 429) 1_000L else 400L
-                delay(base * attempt * attempt)
+                delay(
+                    if (limited) ((e as HttpException).retryAfterMs ?: (400L * attempt)) + Random.nextLong(200)
+                    else 400L * attempt * attempt,
+                )
             }
         }
     }
+}
+
+private fun retryAfterMs(r: okhttp3.Response): Long? {
+    val sec = r.header("Retry-After")?.trim()?.toDoubleOrNull() ?: r.header("x-ratelimit-reset")?.trim()?.toDoubleOrNull() ?: return null
+    return (sec * 1000).toLong().coerceIn(100, 10_000)
 }
 
 // Lenient accessors for the JSON tree.

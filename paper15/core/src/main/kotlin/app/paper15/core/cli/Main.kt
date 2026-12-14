@@ -28,7 +28,8 @@ fun main(args: Array<String>) = runBlocking {
         "backtest" -> backtest(args.getOrNull(1)?.toLongOrNull() ?: 7)
         "validate" -> validate(args.getOrNull(1)?.toLongOrNull() ?: 60, args.getOrNull(2)?.toLongOrNull() ?: 30)
         "optimize" -> optimize(args.getOrNull(1)?.toLongOrNull() ?: 30, args.getOrNull(2)?.toDoubleOrNull() ?: 0.3)
-        else -> println("usage: live | backtest [days]")
+        "bench" -> bench(args.getOrNull(1)?.toLongOrNull() ?: 30)
+        else -> println("usage: live | backtest [days] | optimize [days] [holdout] | validate [fromDaysAgo] [toDaysAgo] | bench [days]")
     }
 }
 
@@ -151,6 +152,40 @@ private suspend fun optimize(days: Long, holdout: Double) {
         val r = OptimizerRow(bt.run(split.train, cfg, 1000 * CC_PER_DOLLAR), bt.run(split.test, cfg, 1000 * CC_PER_DOLLAR))
         println("baseline $name: " + line(r))
     }
+}
+
+/**
+ * Times the data load and the 7,000-combination optimizer grid. History is kept in
+ * build/history-cache.json, so the second run measures the cached path like the app's.
+ */
+private suspend fun bench(days: Long) {
+    val k = KalshiApi()
+    val fees = k.series().feeModel(FeeModel.PRECISION_DIRECT)
+    // Whole 15-minute periods, so a re-run inside the same period reuses the cache.
+    val to = Instant.now().epochSecond / 900 * 900
+    val cache = FileHistoryCache(java.io.File("build/history-cache.json")).restore()
+    val t0 = System.currentTimeMillis()
+    val seen = HashSet<String>()
+    val markets = HistoryLoader(k, CoinbaseApi(), cache).load(to - days * 86_400, to) { p ->
+        if (seen.add(p.stage) || p.done == p.total) println("  +${System.currentTimeMillis() - t0} ms  ${p.stage} ${p.done}/${p.total}")
+    }
+    val loadMs = System.currentTimeMillis() - t0
+    cache.save()
+    println("load     ${markets.size} markets, ${markets.sumOf { it.bars.size }} bars in ${loadMs} ms")
+    val spec = OptimizerSpec(
+        oddsMinPct = Axis(70.0, 90.0, 5.0), oddsMaxPct = Axis(89.0, 99.0, 5.0),
+        minutesLeft = Axis(1.0, 9.0, 2.0), cushionUsd = Axis(0.0, 80.0, 20.0),
+        stopLossUsd = Axis(10.0, 30.0, 10.0), includeNoStop = true,
+        gapUsd = Axis(0.0, 30.0, 10.0), searchGap = true, includeNoGap = true, holdout = 0.3,
+    )
+    val base = AutoConfig(sizeDollarsCc = 50 * CC_PER_DOLLAR, maxEntriesPerMarket = 1)
+    val t1 = System.currentTimeMillis()
+    val rows = Optimizer(fees).run(markets, spec, base, 1000 * CC_PER_DOLLAR)
+    val optMs = System.currentTimeMillis() - t1
+    println("optimize ${rows.size} combinations in ${optMs} ms (${"%.2f".format(optMs.toDouble() / rows.size)} ms each)")
+    // Fingerprint, to check a faster engine gives identical results.
+    val fp = rows.sumOf { (it.result.stats.netCc * 31 + it.result.stats.trades) xor ((it.test?.stats?.netCc ?: 0) * 17) }
+    println("fingerprint $fp  top ${rows.first().result.stats.netCc} / ${rows.first().result.stats.trades} trades")
 }
 
 /** Runs fixed candidate rules on an older window that no search has seen. */

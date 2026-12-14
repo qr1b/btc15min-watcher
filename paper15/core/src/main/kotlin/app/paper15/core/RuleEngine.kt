@@ -32,7 +32,11 @@ sealed interface EntryDecision {
         val totalCost: Cc get() = contracts * price * CC_PER_MILLI + fee
     }
 
-    data class Wait(val reason: String) : EntryDecision
+    data class Wait(val reason: String) : EntryDecision {
+        companion object {
+            val SILENT = Wait("")
+        }
+    }
 }
 
 enum class ExitReason(val label: String) {
@@ -90,7 +94,7 @@ class RuleEngine(private val fees: FeeModel) {
         val ask = side?.let { s.quote.ask(it) }
         val checks = ArrayList<RuleCheck>()
         if (cfg.oddsEnabled) {
-            val ok = ask != null && ask >= cfg.oddsMin && ask <= cfg.oddsMax
+            val ok = ask != null && oddsOk(ask, cfg)
             val range = "${Fmt.pct(cfg.oddsMin)}-${Fmt.pct(cfg.oddsMax)}"
             checks += RuleCheck(
                 "Odds", ok,
@@ -99,7 +103,7 @@ class RuleEngine(private val fees: FeeModel) {
             )
         }
         if (cfg.timeEnabled) {
-            val ok = s.secondsLeft <= cfg.maxSecondsLeft
+            val ok = timeOk(s, cfg)
             val need = Fmt.countdown(cfg.maxSecondsLeft.toLong())
             checks += RuleCheck(
                 "Time", ok, "${Fmt.countdown(s.secondsLeft)} left, needs $need or less",
@@ -108,8 +112,7 @@ class RuleEngine(private val fees: FeeModel) {
         }
         if (cfg.cushionEnabled) {
             val btc = s.btc
-            val ok = btc != null && side != null &&
-                (if (side == Side.UP) btc >= s.strike + cfg.cushionUsd else btc <= s.strike - cfg.cushionUsd)
+            val ok = side != null && cushionOk(s, cfg, side)
             val need = "${if (side == Side.DOWN) "-" else "+"}${Fmt.usd(cfg.cushionUsd)}"
             val detail = if (btc == null) "No BTC price" else "${Fmt.signedUsd(btc - s.strike)} vs strike, needs $need"
             checks += RuleCheck("Cushion", ok, detail, if (btc == null) "No BTC price" else "Cushion ${Fmt.signedUsd(btc - s.strike)}, need $need")
@@ -117,17 +120,43 @@ class RuleEngine(private val fees: FeeModel) {
         return RuleChecklist(side, ask, checks)
     }
 
-    fun evaluateEntry(s: MarketSnapshot, cfg: AutoConfig, entriesTaken: Int, cashCc: Cc): EntryDecision {
-        if (s.secondsLeft <= 0) return EntryDecision.Wait("Market closed")
-        if (entriesTaken >= cfg.maxEntriesPerMarket) return EntryDecision.Wait("Max entries reached for this market")
-        val c = checklist(s, cfg)
-        val side = c.side ?: return EntryDecision.Wait("No clear favourite")
-        val ask = c.ask ?: return EntryDecision.Wait("No ${side.label} ask on the book")
-        c.checks.firstOrNull { !it.ok }?.let { return EntryDecision.Wait(it.waitReason) }
+    private fun oddsOk(ask: Milli, cfg: AutoConfig) = ask >= cfg.oddsMin && ask <= cfg.oddsMax
+
+    private fun timeOk(s: MarketSnapshot, cfg: AutoConfig) = s.secondsLeft <= cfg.maxSecondsLeft
+
+    private fun cushionOk(s: MarketSnapshot, cfg: AutoConfig, side: Side): Boolean {
+        val btc = s.btc ?: return false
+        return if (side == Side.UP) btc >= s.strike + cfg.cushionUsd else btc <= s.strike - cfg.cushionUsd
+    }
+
+    /**
+     * [explain] = false is the backtester's fast path: the same checks, but a "wait" comes
+     * back as the shared [EntryDecision.Wait.SILENT] instead of a built reason string.
+     */
+    fun evaluateEntry(s: MarketSnapshot, cfg: AutoConfig, entriesTaken: Int, cashCc: Cc, explain: Boolean = true): EntryDecision {
+        if (s.secondsLeft <= 0) return wait(explain) { "Market closed" }
+        if (entriesTaken >= cfg.maxEntriesPerMarket) return wait(explain) { "Max entries reached for this market" }
+        val side: Side
+        val ask: Milli
+        if (explain) {
+            val c = checklist(s, cfg)
+            side = c.side ?: return EntryDecision.Wait("No clear favourite")
+            ask = c.ask ?: return EntryDecision.Wait("No ${side.label} ask on the book")
+            c.checks.firstOrNull { !it.ok }?.let { return EntryDecision.Wait(it.waitReason) }
+        } else {
+            side = chooseSide(s, cfg) ?: return EntryDecision.Wait.SILENT
+            ask = s.quote.ask(side) ?: return EntryDecision.Wait.SILENT
+            if (cfg.oddsEnabled && !oddsOk(ask, cfg)) return EntryDecision.Wait.SILENT
+            if (cfg.timeEnabled && !timeOk(s, cfg)) return EntryDecision.Wait.SILENT
+            if (cfg.cushionEnabled && !cushionOk(s, cfg, side)) return EntryDecision.Wait.SILENT
+        }
         val qty = size(cfg, ask, cashCc)
-        if (qty <= 0) return EntryDecision.Wait("Not enough cash")
+        if (qty <= 0) return wait(explain) { "Not enough cash" }
         return EntryDecision.Buy(side, qty, ask, fees.buyFee(qty, ask))
     }
+
+    private inline fun wait(explain: Boolean, reason: () -> String) =
+        if (explain) EntryDecision.Wait(reason()) else EntryDecision.Wait.SILENT
 
     /** Largest whole number of contracts within the configured size and the cash on hand. */
     fun size(cfg: AutoConfig, ask: Milli, cashCc: Cc): Int {

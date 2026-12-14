@@ -52,33 +52,59 @@ data class BacktestResult(
 class Backtester(private val fees: FeeModel) {
     private val engine = RuleEngine(fees)
 
-    fun run(markets: List<HistMarket>, cfg: AutoConfig, startingCashCc: Cc): BacktestResult {
+    /**
+     * Markets turned into rule-engine snapshots once. The optimizer replays the same
+     * markets thousands of times, so it prepares them up front and shares the result.
+     */
+    class Prepared(markets: List<HistMarket>) {
+        val markets: List<HistMarket> = markets.sortedBy { it.closeTs }
+        internal val snaps: Array<Array<MarketSnapshot>> = Array(this.markets.size) { i ->
+            val m = this.markets[i]
+            m.bars.asSequence()
+                .takeWhile { it.endTs <= m.closeTs }
+                .map { MarketSnapshot(m.ticker, it.endTs, m.closeTs, m.strike, Quote.fromYes(it.yesBid, it.yesAsk), it.btc) }
+                .takeWhile { it.secondsLeft > 0 }
+                .toList().toTypedArray()
+        }
+        val size: Int get() = markets.size
+    }
+
+    fun run(markets: List<HistMarket>, cfg: AutoConfig, startingCashCc: Cc): BacktestResult =
+        run(Prepared(markets), cfg, startingCashCc)
+
+    fun run(p: Prepared, cfg: AutoConfig, startingCashCc: Cc): BacktestResult {
         var cash = startingCashCc
         val trades = ArrayList<BtTrade>()
-        for (m in markets.sortedBy { it.closeTs }) {
+        val lots = ArrayList<Lot>()
+        for ((mi, m) in p.markets.withIndex()) {
+            val snaps = p.snaps[mi]
             var entries = 0
-            // Open lots in this market (each entry tracked separately for the trade list).
-            val lots = ArrayList<Lot>()
-            for (bar in m.bars) {
-                if (bar.endTs > m.closeTs) break
-                val snap = MarketSnapshot(m.ticker, bar.endTs, m.closeTs, m.strike, Quote.fromYes(bar.yesBid, bar.yesAsk), bar.btc)
-                if (snap.secondsLeft <= 0) break
+            lots.clear()
+            // Nothing can happen before the first bar the time rule allows: no position
+            // is open yet, so there is nothing to exit either.
+            var i = 0
+            if (cfg.timeEnabled) while (i < snaps.size && snaps[i].secondsLeft > cfg.maxSecondsLeft) i++
+            while (i < snaps.size) {
+                val snap = snaps[i++]
                 // Exits: evaluated per side on the aggregated position, like the live bot.
-                for (side in Side.entries) {
-                    val sideLots = lots.filter { it.side == side }
-                    if (sideLots.isEmpty()) continue
-                    val pos = OpenPosition(side, sideLots.sumOf { it.contracts }, sideLots.sumOf { it.costCc })
-                    val d = engine.evaluateExit(pos, snap, cfg)
+                if (lots.isNotEmpty()) for (side in Side.entries) {
+                    var n = 0
+                    var cost = 0L
+                    for (l in lots) if (l.side == side) { n += l.contracts; cost += l.costCc }
+                    if (n == 0) continue
+                    val d = engine.evaluateExit(OpenPosition(side, n, cost), snap, cfg)
                     if (d is ExitDecision.Sell) {
-                        cash += closeLots(sideLots, d.price, d.fee, bar.endTs, d.reason, m.ticker, trades)
-                        lots.removeAll(sideLots.toSet())
+                        val sideLots = lots.filter { it.side == side }
+                        cash += closeLots(sideLots, d.price, d.fee, snap.nowEpochSec, d.reason, m.ticker, trades)
+                        lots.removeAll { it.side == side }
                     }
                 }
-                val e = engine.evaluateEntry(snap, cfg, entries, cash)
+                if (entries >= cfg.maxEntriesPerMarket) continue
+                val e = engine.evaluateEntry(snap, cfg, entries, cash, explain = false)
                 if (e is EntryDecision.Buy) {
                     cash -= e.totalCost
                     entries++
-                    lots += Lot(e.side, e.contracts, e.price, e.fee, bar.endTs)
+                    lots += Lot(e.side, e.contracts, e.price, e.fee, snap.nowEpochSec)
                 }
             }
             for (lot in lots) {
@@ -91,7 +117,7 @@ class Backtester(private val fees: FeeModel) {
             }
         }
         val closed = trades.map { ClosedTrade(it.exitTs, it.pnlCc, it.contracts, it.entryPrice, it.entryFeeCc) }
-        return BacktestResult(cfg, markets.size, trades, TradeStats.of(closed, startingCashCc), startingCashCc)
+        return BacktestResult(cfg, p.size, trades, TradeStats.of(closed, startingCashCc), startingCashCc)
     }
 
     /** Sells lots together at one price; the single exit fee is split pro rata. Returns proceeds. */
@@ -108,7 +134,7 @@ class Backtester(private val fees: FeeModel) {
         return proceeds
     }
 
-    private data class Lot(val side: Side, val contracts: Int, val price: Milli, val fee: Cc, val ts: Long) {
-        val costCc: Cc get() = Ledger.buyCost(contracts, price, fee)
+    private class Lot(val side: Side, val contracts: Int, val price: Milli, val fee: Cc, val ts: Long) {
+        val costCc: Cc = Ledger.buyCost(contracts, price, fee)
     }
 }

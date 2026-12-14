@@ -101,17 +101,20 @@ class Optimizer(fees: FeeModel) {
     ): List<OptimizerRow> {
         val grid = spec.grid(base)
         val (train, test) = split(markets, spec.holdout)
+        // Snapshots are built once and shared by every grid point.
+        val trainP = Backtester.Prepared(train)
+        val testP = if (test.isEmpty()) null else Backtester.Prepared(test)
         val done = AtomicInteger(0)
-        // Each grid point is independent: spread them over the CPU cores.
-        val workers = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
+        // Each grid point is independent. Small tasks keep every core busy to the end
+        // (settings with wide windows take longer than narrow ones).
         val rows = coroutineScope {
-            grid.chunked(maxOf(1, (grid.size + workers - 1) / workers)).map { part ->
+            grid.chunked(TASK_SIZE).map { part ->
                 async(Dispatchers.Default) {
                     part.map { cfg ->
                         currentCoroutineContext().ensureActive()
                         val row = OptimizerRow(
-                            backtester.run(train, cfg, startingCashCc),
-                            if (test.isEmpty()) null else backtester.run(test, cfg, startingCashCc),
+                            backtester.run(trainP, cfg, startingCashCc),
+                            testP?.let { backtester.run(it, cfg, startingCashCc) },
                         )
                         val d = done.incrementAndGet()
                         if (d % 16 == 0 || d == grid.size) onProgress(d, grid.size)
@@ -124,6 +127,8 @@ class Optimizer(fees: FeeModel) {
     }
 
     companion object {
+        private const val TASK_SIZE = 32
+
         /** Chronological split: the latest [holdout] share of markets becomes the test set. */
         fun split(markets: List<HistMarket>, holdout: Double): Split {
             val sorted = markets.sortedBy { it.closeTs }
