@@ -105,3 +105,20 @@ class RuleEngineTest {
         assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, Quote.fromYes(920, 930), c))
     }
 }
+
+class ChecklistTest {
+    @Test fun `checklist mirrors the entry decision`() {
+        val engine = RuleEngine(FeeModel())
+        val cfg = AutoConfig(cushionUsd = 40.0)
+        val s = MarketSnapshot("T", 0, 200, 100_000.0, Quote.fromYes(860, 870), 100_050.0)
+        val c = engine.checklist(s, cfg)
+        assertEquals(listOf("Odds", "Time", "Cushion"), c.checks.map { it.name })
+        assertTrue(c.allPass)
+        assertTrue(engine.evaluateEntry(s, cfg, 0, 1_000 * CC_PER_DOLLAR) is EntryDecision.Buy)
+        val late = s.copy(closeEpochSec = 600)
+        val c2 = engine.checklist(late, cfg)
+        assertEquals(listOf(true, false, true), c2.checks.map { it.ok })
+        assertTrue(engine.evaluateEntry(late, cfg, 0, 1_000 * CC_PER_DOLLAR) is EntryDecision.Wait)
+        assertEquals(1, engine.checklist(s, cfg.copy(oddsEnabled = false, timeEnabled = false)).checks.size)
+    }
+}

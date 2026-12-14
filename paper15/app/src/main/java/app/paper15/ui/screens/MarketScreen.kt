@@ -46,7 +46,11 @@ import app.paper15.data.TradeEntity
 import app.paper15.data.TradeStatus
 import app.paper15.live.LiveState
 import app.paper15.ui.MainViewModel
+import app.paper15.ui.components.Chips
+import app.paper15.ui.components.DistanceTrack
 import app.paper15.ui.components.Hairline
+import app.paper15.ui.components.LineChart
+import app.paper15.ui.components.ProbabilityBar
 import app.paper15.ui.components.KeyValue
 import app.paper15.ui.components.Note
 import app.paper15.ui.components.NumberField
@@ -78,16 +82,27 @@ fun MarketScreen(vm: MainViewModel) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Space.m),
     ) {
-        // Header: ticker + live dot + cash
+        // Header: live state + cash, then the question and its 15-minute window
         Row(Modifier.fillMaxWidth().padding(top = Space.m), verticalAlignment = Alignment.CenterVertically) {
             LiveDot(s)
             Spacer(Modifier.width(Space.s))
-            Text(m?.ticker ?: "KXBTC15M", style = MaterialTheme.typography.labelMedium, color = P.palette.muted, modifier = Modifier.weight(1f))
+            Text(
+                when {
+                    m == null -> "Connecting"
+                    s.quoteFresh -> "Live"
+                    else -> "Reconnecting"
+                },
+                style = MaterialTheme.typography.labelMedium, color = P.palette.muted, modifier = Modifier.weight(1f),
+            )
             Text("Cash ", style = MaterialTheme.typography.labelMedium, color = P.palette.muted)
             Text(Fmt.money(cash), style = MaterialTheme.typography.labelLarge)
         }
-        Spacer(Modifier.height(Space.s))
+        Spacer(Modifier.height(Space.m))
         Text(m?.title ?: "BTC price up or down in next 15 mins", style = MaterialTheme.typography.titleLarge)
+        Text(
+            m?.let { "${TIME.format(Instant.ofEpochSecond(it.openTs))} - ${TIME.format(Instant.ofEpochSecond(it.closeTs))}  ·  ${it.ticker}" } ?: "KXBTC15M",
+            style = MaterialTheme.typography.bodySmall, color = P.palette.muted,
+        )
 
         // Countdown
         Spacer(Modifier.height(Space.l))
@@ -97,7 +112,7 @@ fun MarketScreen(vm: MainViewModel) {
             color = if (m != null && left <= 60) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            if (m == null) (s.error ?: "Loading market") else "until close at ${TIME.format(Instant.ofEpochSecond(m.closeTs))}",
+            if (m == null) (s.error ?: "Loading market") else "until close",
             style = MaterialTheme.typography.bodySmall, color = P.palette.muted,
         )
         if (m != null) {
@@ -112,7 +127,16 @@ fun MarketScreen(vm: MainViewModel) {
             Box(Modifier.width(1.dp).height(88.dp).background(P.palette.hairline))
             OddsColumn("Down", "No", s.quote.noAsk, s.quote.noBid, false, Modifier.weight(1f).padding(start = Space.m))
         }
+        Spacer(Modifier.height(Space.m))
+        ProbabilityBar(s.quote.mid(Side.UP)?.let { it / 10.0 }, Modifier.fillMaxWidth())
         if (!s.quoteFresh && m != null) Note("Order book not updated for a few seconds; trading paused until it refreshes.")
+        Spacer(Modifier.height(Space.m))
+        LineChart(
+            s.upHistory.map { it.second }, Modifier.fillMaxWidth().height(96.dp),
+            baseline = 50.0, color = MaterialTheme.colorScheme.primary, range = 0.0..100.0,
+            label = { "${it.toInt()}%" }, empty = "Up odds chart fills in as prices stream",
+        )
+        Text("Up odds since you opened this market", style = MaterialTheme.typography.labelSmall, color = P.palette.muted)
 
         // BTC vs price to beat
         SectionLabel("Bitcoin")
@@ -136,6 +160,8 @@ fun MarketScreen(vm: MainViewModel) {
                 Text("vs price to beat", style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
             }
         }
+        Spacer(Modifier.height(Space.m))
+        DistanceTrack(dist, settings.auto.cushionUsd.takeIf { settings.auto.cushionEnabled }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(Space.s))
         Hairline()
         KeyValue("Price to beat", Fmt.usd(strike))
@@ -224,6 +250,13 @@ private fun Ticket(vm: MainViewModel, s: LiveState, cash: Long, precision: Long)
             NumberField(contracts, { contracts = it }, Modifier.weight(1f), suffix = " ct")
         }
     }
+    Spacer(Modifier.height(Space.s))
+    val presets = listOf(10.0, 25.0, 50.0, 100.0)
+    Chips(
+        presets, { if (byDollars) "$${it.toInt()}" else "${it.toInt()} ct" },
+        if (byDollars) dollars else contracts,
+        { if (byDollars) dollars = it else contracts = it }, Modifier.fillMaxWidth(),
+    )
     Spacer(Modifier.height(Space.m))
 
     fun qty(side: Side): Int {

@@ -1,6 +1,10 @@
 package app.paper15.ui.components
 
 import androidx.compose.animation.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -327,35 +331,139 @@ fun RowScope.Cell(text: String, weight: Float, color: Color = Color.Unspecified,
 }
 
 /**
- * Minimal line chart for P&L / equity: a zero baseline (dashed), the line in green or red
- * by where it ends, and a light end marker. No gradient fill.
+ * Minimal line chart: dashed baseline, a single line, an end marker, and optional
+ * high/low value labels. No gradient fill. Colour defaults to green/red by where the
+ * line ends relative to [baseline] (for P&L); pass [color] for non-directional series.
  */
 @Composable
-fun LineChart(values: List<Double>, modifier: Modifier = Modifier, baseline: Double = 0.0) {
+fun LineChart(
+    values: List<Double>,
+    modifier: Modifier = Modifier,
+    baseline: Double = 0.0,
+    color: Color? = null,
+    range: ClosedFloatingPointRange<Double>? = null,
+    label: ((Double) -> String)? = null,
+    empty: String = "Not enough trades to chart yet",
+) {
     val pal = P.palette
     val grid = pal.hairline
     val muted = pal.muted
     if (values.size < 2) {
         Box(modifier, contentAlignment = Alignment.Center) {
-            Text("Not enough trades to chart yet", style = MaterialTheme.typography.bodySmall, color = muted)
+            Text(empty, style = MaterialTheme.typography.bodySmall, color = muted)
         }
         return
     }
-    val color = if (values.last() >= baseline) pal.up else pal.down
-    Canvas(modifier) {
-        val lo = minOf(values.min(), baseline)
-        val hi = maxOf(values.max(), baseline)
-        val span = (hi - lo).takeIf { it > 0 } ?: 1.0
-        val padY = 8.dp.toPx()
-        fun y(v: Double) = (padY + (size.height - 2 * padY) * (1 - (v - lo) / span)).toFloat()
-        fun x(i: Int) = size.width * i / (values.size - 1).toFloat()
-        val by = y(baseline)
-        drawLine(grid, Offset(0f, by), Offset(size.width, by), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
-        val path = Path()
-        values.forEachIndexed { i, v -> if (i == 0) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v)) }
-        drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawCircle(color, 3.dp.toPx(), Offset(x(values.lastIndex), y(values.last())))
+    val lineColor = color ?: if (values.last() >= baseline) pal.up else pal.down
+    val lo = range?.start ?: minOf(values.min(), baseline)
+    val hi = range?.endInclusive ?: maxOf(values.max(), baseline)
+    Box(modifier) {
+        // Value labels get their own left gutter so they never sit on the line.
+        Canvas(Modifier.matchParentSize().padding(start = if (label != null) 44.dp else 0.dp)) {
+            val span = (hi - lo).takeIf { it > 0 } ?: 1.0
+            val padY = 12.dp.toPx()
+            fun y(v: Double) = (padY + (size.height - 2 * padY) * (1 - (v - lo) / span)).toFloat()
+            fun x(i: Int) = size.width * i / (values.size - 1).toFloat()
+            val by = y(baseline)
+            drawLine(grid, Offset(0f, by), Offset(size.width, by), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+            val path = Path()
+            values.forEachIndexed { i, v -> if (i == 0) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v)) }
+            drawPath(path, lineColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawCircle(lineColor.copy(alpha = 0.25f), 7.dp.toPx(), Offset(x(values.lastIndex), y(values.last())))
+            drawCircle(lineColor, 3.dp.toPx(), Offset(x(values.lastIndex), y(values.last())))
+        }
+        if (label != null) {
+            val st = MaterialTheme.typography.labelSmall
+            Text(label(hi), style = st, color = muted, modifier = Modifier.align(Alignment.TopStart).padding(top = 4.dp))
+            Text(label(lo), style = st, color = muted, modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp))
+        }
     }
+}
+
+/** Two-tone bar splitting 100% between Up and Down. */
+@Composable
+fun ProbabilityBar(upPct: Double?, modifier: Modifier = Modifier) {
+    val pal = P.palette
+    val up = (upPct ?: 50.0).coerceIn(0.5, 99.5).toFloat()
+    Row(modifier.height(6.dp)) {
+        Box(Modifier.weight(up).fillMaxHeight6().clip(RoundedCornerShape(3.dp)).background(if (upPct == null) pal.hairline else pal.up))
+        Spacer(Modifier.width(3.dp))
+        Box(Modifier.weight(100f - up).fillMaxHeight6().clip(RoundedCornerShape(3.dp)).background(if (upPct == null) pal.hairline else pal.down))
+    }
+}
+
+private fun Modifier.fillMaxHeight6() = this.then(Modifier.height(6.dp))
+
+/**
+ * Where BTC sits against the price to beat: a track centred on the strike with a marker
+ * for the current price, scaled so the marker stays on the track.
+ */
+@Composable
+fun DistanceTrack(distance: Double?, cushion: Double?, modifier: Modifier = Modifier) {
+    val pal = P.palette
+    val scale = maxOf(100.0, kotlin.math.abs(distance ?: 0.0) * 1.25, (cushion ?: 0.0) * 1.5)
+    val mark = if (distance == null) null else if (distance >= 0) pal.up else pal.down
+    val accent = MaterialTheme.colorScheme.primary
+    Column(modifier) {
+        Canvas(Modifier.fillMaxWidth().height(20.dp)) {
+            val cy = size.height / 2
+            fun x(d: Double) = (size.width / 2 + (d / scale) * size.width / 2).toFloat()
+            drawLine(pal.hairline, Offset(0f, cy), Offset(size.width, cy), 2.dp.toPx(), cap = StrokeCap.Round)
+            if (cushion != null && cushion > 0) {
+                // The cushion band: entries need BTC outside it.
+                drawLine(accent.copy(alpha = 0.35f), Offset(x(-cushion), cy), Offset(x(cushion), cy), 4.dp.toPx(), cap = StrokeCap.Round)
+            }
+            drawLine(pal.muted, Offset(x(0.0), cy - 7.dp.toPx()), Offset(x(0.0), cy + 7.dp.toPx()), 1.5.dp.toPx())
+            if (distance != null && mark != null) {
+                drawLine(mark.copy(alpha = 0.5f), Offset(x(0.0), cy), Offset(x(distance), cy), 2.dp.toPx())
+                drawCircle(mark, 5.dp.toPx(), Offset(x(distance), cy))
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            val st = MaterialTheme.typography.labelSmall
+            Text("-$${scale.toLong()}", style = st, color = pal.muted)
+            Spacer(Modifier.weight(1f))
+            Text("Price to beat", style = st, color = pal.muted)
+            Spacer(Modifier.weight(1f))
+            Text("+$${scale.toLong()}", style = st, color = pal.muted)
+        }
+    }
+}
+
+/** Row of small preset chips. */
+@Composable
+fun <T> Chips(options: List<T>, label: (T) -> String, selected: T?, onPick: (T) -> Unit, modifier: Modifier = Modifier) {
+    val outline = MaterialTheme.colorScheme.outline
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        options.forEach { o ->
+            val sel = o == selected
+            Text(
+                label(o),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (sel) MaterialTheme.colorScheme.onSurface else P.palette.muted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .border(1.dp, if (sel) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else outline, RoundedCornerShape(8.dp))
+                    .clickable { onPick(o) }
+                    .padding(vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** Small dot that breathes while [active]. */
+@Composable
+fun PulseDot(active: Boolean, color: Color, modifier: Modifier = Modifier) {
+    val t = rememberInfiniteTransition(label = "pulse")
+    val a by t.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween<Float>(1100), RepeatMode.Reverse),
+        label = "a",
+    )
+    Box(modifier.size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color.copy(alpha = if (active) a else 0.35f)))
 }
 
 @Composable

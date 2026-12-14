@@ -41,6 +41,12 @@ sealed interface ExitDecision {
     data object Hold : ExitDecision
 }
 
+data class RuleCheck(val name: String, val ok: Boolean, val detail: String, val waitReason: String)
+
+data class RuleChecklist(val side: Side?, val ask: Milli?, val checks: List<RuleCheck>) {
+    val allPass: Boolean get() = side != null && ask != null && checks.all { it.ok }
+}
+
 /** An open holding of one side in one market (one or more entries aggregated). */
 data class OpenPosition(
     val side: Side,
@@ -72,26 +78,49 @@ class RuleEngine(private val fees: FeeModel) {
         }
     }
 
+    /**
+     * Each enabled entry rule checked against [s], in order. The bot buys only when all
+     * pass; the Auto screen shows the same list live, so the two can never disagree.
+     */
+    fun checklist(s: MarketSnapshot, cfg: AutoConfig): RuleChecklist {
+        val side = chooseSide(s, cfg)
+        val ask = side?.let { s.quote.ask(it) }
+        val checks = ArrayList<RuleCheck>()
+        if (cfg.oddsEnabled) {
+            val ok = ask != null && ask >= cfg.oddsMin && ask <= cfg.oddsMax
+            val range = "${Fmt.pct(cfg.oddsMin)}-${Fmt.pct(cfg.oddsMax)}"
+            checks += RuleCheck(
+                "Odds", ok,
+                if (side == null || ask == null) "No ask on the book" else "${side.label} ${Fmt.pct(ask)}, needs $range",
+                if (side == null || ask == null) "No ask on the book" else "${side.label} ${Fmt.pct(ask)} outside $range",
+            )
+        }
+        if (cfg.timeEnabled) {
+            val ok = s.secondsLeft <= cfg.maxSecondsLeft
+            val need = Fmt.countdown(cfg.maxSecondsLeft.toLong())
+            checks += RuleCheck(
+                "Time", ok, "${Fmt.countdown(s.secondsLeft)} left, needs $need or less",
+                "${Fmt.countdown(s.secondsLeft)} left, waiting for $need",
+            )
+        }
+        if (cfg.cushionEnabled) {
+            val btc = s.btc
+            val ok = btc != null && side != null &&
+                (if (side == Side.UP) btc >= s.strike + cfg.cushionUsd else btc <= s.strike - cfg.cushionUsd)
+            val need = "${if (side == Side.DOWN) "-" else "+"}${Fmt.usd(cfg.cushionUsd)}"
+            val detail = if (btc == null) "No BTC price" else "${Fmt.signedUsd(btc - s.strike)} vs strike, needs $need"
+            checks += RuleCheck("Cushion", ok, detail, if (btc == null) "No BTC price" else "Cushion ${Fmt.signedUsd(btc - s.strike)}, need $need")
+        }
+        return RuleChecklist(side, ask, checks)
+    }
+
     fun evaluateEntry(s: MarketSnapshot, cfg: AutoConfig, entriesTaken: Int, cashCc: Cc): EntryDecision {
         if (s.secondsLeft <= 0) return EntryDecision.Wait("Market closed")
         if (entriesTaken >= cfg.maxEntriesPerMarket) return EntryDecision.Wait("Max entries reached for this market")
-        val side = chooseSide(s, cfg) ?: return EntryDecision.Wait("No clear favourite")
-        val ask = s.quote.ask(side) ?: return EntryDecision.Wait("No ${side.label} ask on the book")
-
-        if (cfg.oddsEnabled && (ask < cfg.oddsMin || ask > cfg.oddsMax)) {
-            return EntryDecision.Wait("${side.label} ${Fmt.pct(ask)} outside ${Fmt.pct(cfg.oddsMin)}-${Fmt.pct(cfg.oddsMax)}")
-        }
-        if (cfg.timeEnabled && s.secondsLeft > cfg.maxSecondsLeft) {
-            return EntryDecision.Wait("${Fmt.countdown(s.secondsLeft)} left, waiting for ${Fmt.countdown(cfg.maxSecondsLeft.toLong())}")
-        }
-        if (cfg.cushionEnabled) {
-            val btc = s.btc ?: return EntryDecision.Wait("No BTC price")
-            val ok = if (side == Side.UP) btc >= s.strike + cfg.cushionUsd else btc <= s.strike - cfg.cushionUsd
-            if (!ok) {
-                val dist = btc - s.strike
-                return EntryDecision.Wait("Cushion ${Fmt.signedUsd(dist)}, need ${if (side == Side.UP) "+" else "-"}${Fmt.usd(cfg.cushionUsd)}")
-            }
-        }
+        val c = checklist(s, cfg)
+        val side = c.side ?: return EntryDecision.Wait("No clear favourite")
+        val ask = c.ask ?: return EntryDecision.Wait("No ${side.label} ask on the book")
+        c.checks.firstOrNull { !it.ok }?.let { return EntryDecision.Wait(it.waitReason) }
         val qty = size(cfg, ask, cashCc)
         if (qty <= 0) return EntryDecision.Wait("Not enough cash")
         return EntryDecision.Buy(side, qty, ask, fees.buyFee(qty, ask))

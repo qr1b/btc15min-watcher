@@ -52,6 +52,8 @@ data class LiveState(
     val fees: FeeModel = FeeModel(),
     val error: String? = null,
     val botStatus: String = "Off",
+    /** Up (Yes) mid in percent, sampled each poll, for the current market only. */
+    val upHistory: List<Pair<Long, Double>> = emptyList(),
     val lastBotAction: String? = null,
 ) {
     val secondsLeft: Long get() = market?.let { it.closeTs - nowSec } ?: 0
@@ -167,7 +169,12 @@ class TradingCore(
         val prev = _state.value
         val newQuote = q?.getOrNull()
         val marketChanged = prev.market?.ticker != market?.ticker
+        val mid = newQuote?.mid(Side.UP)
+        val hist = (if (marketChanged) emptyList() else prev.upHistory).let { h ->
+            if (mid != null) (h + (nowMs to mid / 10.0)).takeLast(MAX_HISTORY) else h
+        }
         _state.value = prev.copy(
+            upHistory = hist,
             market = market,
             quote = newQuote ?: if (marketChanged) Quote.EMPTY else prev.quote,
             quoteAtMs = if (newQuote != null) nowMs else if (marketChanged) 0 else prev.quoteAtMs,
@@ -335,6 +342,7 @@ class TradingCore(
     companion object {
         private const val TAG = "Paper15"
         const val POLL_MS = 1_500L
+        private const val MAX_HISTORY = 700
 
         /** Cash = starting balance + realised P&L - cost of open lots. */
         fun cashFrom(trades: List<TradeEntity>, startingCashCc: Cc): Cc =

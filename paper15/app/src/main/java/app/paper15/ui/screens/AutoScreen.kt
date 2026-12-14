@@ -5,7 +5,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import app.paper15.core.RuleEngine
+import app.paper15.ui.components.PulseDot
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,15 +101,21 @@ fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Space.m)) {
         ScreenTitle("Auto")
 
-        // Master switch
+        // Master switch with live status
         Row(Modifier.fillMaxWidth().padding(vertical = Space.m), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Auto bot", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    if (settings.botEnabled) live.botStatus else "Off. Rules below are saved but not traded.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (settings.botEnabled) MaterialTheme.colorScheme.primary else P.palette.muted,
-                )
+                Spacer(Modifier.height(Space.xs))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PulseDot(settings.botEnabled, if (settings.botEnabled) MaterialTheme.colorScheme.primary else P.palette.muted)
+                    Spacer(Modifier.width(Space.s))
+                    Text(
+                        if (settings.botEnabled) "Running  ·  ${live.botStatus}" else "Off. Rules are saved but not traded.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (settings.botEnabled) MaterialTheme.colorScheme.onSurface else P.palette.muted,
+                        maxLines = 2,
+                    )
+                }
             }
             AppSwitch(settings.botEnabled) { on ->
                 if (on) {
@@ -111,8 +125,28 @@ fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest
                 vm.setBot(on)
             }
         }
-        live.lastBotAction?.let { Note("Last: $it") }
+        live.lastBotAction?.let { Note("Last action: $it") }
         Hairline()
+
+        // The same checks the bot runs, evaluated live on the current market.
+        SectionLabel("Right now")
+        val snap = live.snapshot()
+        if (snap == null) {
+            Note("Waiting for live prices.")
+        } else {
+            val engine = remember(live.fees) { RuleEngine(live.fees) }
+            val c = engine.checklist(snap, a)
+            CheckRow("Side", c.side != null, c.side?.let { "${it.label} at ${Fmt.pct(c.ask)}  (${a.sideMode.label.lowercase()})" } ?: "No clear favourite")
+            c.checks.forEach { CheckRow(it.name, it.ok, it.detail) }
+            if (c.checks.isEmpty()) Note("No entry rules on: the bot would buy as soon as it starts.")
+            val ready = c.allPass && snap.secondsLeft > 0
+            Spacer(Modifier.height(Space.s))
+            Text(
+                if (ready) "All rules pass. The bot would buy ${c.side?.label} at ${Fmt.pct(c.ask)} now." else "Not all rules pass. The bot keeps watching.",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ready) MaterialTheme.colorScheme.primary else P.palette.muted,
+            )
+        }
 
         SectionLabel("Entry rules")
         RuleRow("Odds range", "Buy only when the side's ask is in range", a.oddsEnabled, { v -> vm.updateAuto { it.copy(oddsEnabled = v) } }) {
@@ -192,3 +226,21 @@ fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest
     }
 }
 
+
+@Composable
+private fun CheckRow(name: String, ok: Boolean, detail: String) {
+    val accent = MaterialTheme.colorScheme.primary
+    val muted = P.palette.muted
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Filled accent dot = passing, hollow ring = waiting. Green/red stay reserved for up/down and P&L.
+        Box(
+            Modifier.size(10.dp).clip(CircleShape)
+                .then(if (ok) Modifier.background(accent) else Modifier.border(1.5.dp, muted, CircleShape)),
+        )
+        Spacer(Modifier.width(Space.m))
+        Text(name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(72.dp))
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = if (ok) MaterialTheme.colorScheme.onSurface else muted, modifier = Modifier.weight(1f))
+        Text(if (ok) "Pass" else "Wait", style = MaterialTheme.typography.labelMedium, color = if (ok) accent else muted)
+    }
+    Hairline()
+}

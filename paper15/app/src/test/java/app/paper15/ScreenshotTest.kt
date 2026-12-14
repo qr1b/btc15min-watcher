@@ -55,6 +55,8 @@ class ScreenshotTest {
             if (s.market != null && s.quoteFresh && s.btc != null) break
             Thread.sleep(250)
         }
+        // Let a few more polls arrive so the live odds chart has a line to draw.
+        while (app.container.core.state.value.upHistory.size < 8 && System.currentTimeMillis() < until + 15_000) Thread.sleep(250)
     }
 
     private fun seed() = runBlocking {

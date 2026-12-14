@@ -144,7 +144,10 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
                 Text(Fmt.signedMoney(s.netCc), style = MaterialTheme.typography.displaySmall, color = col(s.netCc))
                 Text("ROI ${"%.2f".format(s.roi * 100)}%  ·  ${s.trades} trades", style = MaterialTheme.typography.bodySmall, color = pal.muted)
                 Spacer(Modifier.height(Space.m))
-                LineChart(s.curve.map { it.second / CC_PER_DOLLAR.toDouble() }, Modifier.fillMaxWidth().height(160.dp))
+                LineChart(
+                    listOf(0.0) + s.curve.map { it.second / CC_PER_DOLLAR.toDouble() }, Modifier.fillMaxWidth().height(160.dp),
+                    label = { Fmt.signedUsd(it) }, empty = "No trades in this range",
+                )
                 Spacer(Modifier.height(Space.s))
                 Hairline()
                 MetricPair("Win rate" to "${"%.1f".format(s.winRate * 100)}%", "Break-even win rate" to "${"%.1f".format(s.breakEvenWinRate * 100)}%",

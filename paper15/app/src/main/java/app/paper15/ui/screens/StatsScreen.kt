@@ -63,7 +63,10 @@ fun StatsScreen(vm: MainViewModel, openBacktest: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall, color = pal.muted,
             )
             Spacer(Modifier.height(Space.m))
-            LineChart(stats.curve.map { it.second / 10_000.0 }, Modifier.fillMaxWidth().height(160.dp))
+            LineChart(
+                listOf(0.0) + stats.curve.map { it.second / 10_000.0 }, Modifier.fillMaxWidth().height(160.dp),
+                label = { Fmt.signedUsd(it) },
+            )
             SectionLabel("Performance")
             Hairline()
             MetricPair("Win rate" to (if (stats.trades == 0) "--" else "${"%.1f".format(stats.winRate * 100)}%"), "Trades" to "${stats.trades}  (${stats.wins}W ${stats.losses}L)")
