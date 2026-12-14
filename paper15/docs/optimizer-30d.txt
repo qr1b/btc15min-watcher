@@ -1,0 +1,50 @@
+# 30-day optimizer, 30% holdout (run Dec 14 2026)
+loaded 2848 markets in 83s
+train 1993 markets 2026-11-14T21:30 .. 2026-12-05T21:30
+test  855 markets 2026-12-05T21:45 .. 2026-12-14T21:15
+searched 7000 combinations in 221s
+
+== Top 15 by TRAIN net (min 30 train trades) and how they did on the held-out days
+80%-99% <=3:00 cush $80 stop off gap off             train  711 tr  97.3%   +$608.19 | test 258 tr  94.2%   -$244.45 dd $308.77
+85%-94% <=9:00 cush $80 stop $20 gap $30             train 1125 tr  80.8%   +$582.75 | test 457 tr  79.2%   -$189.21 dd $433.70
+85%-94% <=9:00 cush $80 stop $30 gap $30             train 1125 tr  80.8%   +$582.75 | test 457 tr  79.2%   -$189.21 dd $433.70
+85%-94% <=9:00 cush $80 stop off gap $30             train 1125 tr  80.8%   +$582.75 | test 457 tr  79.2%   -$189.21 dd $433.70
+85%-99% <=3:00 cush $80 stop off gap off             train  700 tr  97.6%   +$542.10 | test 256 tr  94.5%   -$216.79 dd $281.11
+90%-99% <=3:00 cush $80 stop off gap off             train  670 tr  98.2%   +$533.15 | test 252 tr  95.2%   -$164.49 dd $239.34
+85%-99% <=9:00 cush $80 stop $20 gap $30             train 1405 tr  83.4%   +$530.77 | test 557 tr  81.9%   -$164.06 dd $458.80
+85%-99% <=9:00 cush $80 stop $30 gap $30             train 1405 tr  83.4%   +$530.28 | test 557 tr  81.9%   -$164.06 dd $458.80
+85%-99% <=9:00 cush $80 stop off gap $30             train 1405 tr  83.4%   +$530.28 | test 557 tr  81.9%   -$164.06 dd $458.80
+90%-94% <=9:00 cush $80 stop $20 gap $30             train  861 tr  85.2%   +$520.78 | test 351 tr  83.8%   -$132.68 dd $350.51
+90%-94% <=9:00 cush $80 stop $30 gap $30             train  861 tr  85.2%   +$520.78 | test 351 tr  83.8%   -$132.68 dd $350.51
+90%-94% <=9:00 cush $80 stop off gap $30             train  861 tr  85.2%   +$520.78 | test 351 tr  83.8%   -$132.68 dd $350.51
+80%-94% <=3:00 cush $60 stop off gap off             train  346 tr  92.8%   +$511.06 | test 136 tr  90.4%    -$10.33 dd $196.20
+75%-99% <=3:00 cush $80 stop off gap off             train  712 tr  96.9%   +$494.28 | test 258 tr  94.2%   -$244.45 dd $308.77
+85%-94% <=9:00 cush off stop $20 gap $30             train 1557 tr  77.6%   +$445.00 | test 674 tr  77.4%     +$6.88 dd $431.59
+
+579 of 6360 reliable settings made money on both parts (test >= 10 trades)
+of the top 50 by train, 7 were profitable on test; median test net -$97.48
+
+== Robust candidates: profitable on both, ranked by the WORSE of train/test per trade
+90%-94% <=3:00 cush $60 stop off gap $0              train  226 tr  94.2%   +$343.63 | test  90 tr  94.4%   +$115.40 dd $77.39
+90%-94% <=3:00 cush $60 stop $30 gap $0              train  226 tr  93.8%   +$307.82 | test  90 tr  94.4%   +$115.40 dd $77.39
+90%-94% <=3:00 cush $60 stop $30 gap off             train  226 tr  93.8%   +$280.87 | test  90 tr  94.4%   +$115.40 dd $77.39
+90%-94% <=3:00 cush $80 stop $20 gap $0              train  122 tr  92.6%   +$170.98 | test  61 tr  93.4%    +$69.89 dd $77.39
+90%-94% <=3:00 cush $80 stop $20 gap off             train  122 tr  92.6%   +$170.98 | test  61 tr  93.4%    +$69.89 dd $77.39
+90%-94% <=3:00 cush $40 stop off gap $0              train  321 tr  93.1%   +$334.80 | test 136 tr  95.6%   +$267.74 dd $77.39
+80%-94% <=3:00 cush $60 stop off gap $0              train  346 tr  89.9%   +$372.65 | test 136 tr  90.4%   +$130.89 dd $144.76
+80%-94% <=3:00 cush $60 stop $30 gap $0              train  346 tr  89.6%   +$336.84 | test 136 tr  90.4%   +$130.89 dd $144.76
+80%-89% <=1:00 cush off stop $10 gap $0              train  113 tr  87.6%   +$116.91 | test  49 tr  87.8%    +$46.93 dd $120.38
+80%-89% <=1:00 cush off stop $10 gap $10             train  113 tr  87.6%   +$116.91 | test  49 tr  87.8%    +$46.93 dd $120.38
+
+== Baseline 85-90% <=4:00 $40 cushion (same split)
+baseline $20 stop: 85%-90% <=4:00 cush $40 stop $20 gap off             train  394 tr  82.7%   -$435.44 | test 167 tr  82.0%   -$189.04 dd $266.70
+baseline no stop: 85%-90% <=4:00 cush $40 stop off gap off             train  394 tr  86.8%   -$404.62 | test 167 tr  86.2%   -$209.89 dd $299.56
+
+# Validation on an older unseen window (60 to 30 days ago)
+unseen window: 2848 markets 2026-10-15T21:45 .. 2026-11-14T21:30
+A 90-94% <=3:00 $40 cush, gap $0          337 tr  win  87.5%  net   -$454.25  dd   $514.55  avg win +$3.98  avg loss -$38.75  break-even 92.5%
+B 90-94% <=3:00 $60 cush, gap $0          185 tr  win  90.8%  net    -$45.35  dd   $217.20  avg win +$3.88  avg loss -$41.03  break-even 92.7%
+C 80-94% <=3:00 $60 cush, gap $0          275 tr  win  86.9%  net   -$192.42  dd   $458.19  avg win +$5.10  avg loss -$39.20  break-even 90.4%
+D 90-94% <=3:00 $40 cush, no gap          337 tr  win  89.9%  net   -$479.46  dd   $578.25  avg win +$3.98  avg loss -$49.58  break-even 92.5%
+Top-by-train 80-99% <=3:00 $80 cush       650 tr  win  94.8%  net   -$617.29  dd   $805.93  avg win +$1.73  avg loss -$49.47  break-even 96.4%
+Baseline 85-90% <=4:00 $40, $20 stop      355 tr  win  78.3%  net   -$999.29  dd $1,082.81  avg win +$6.23  avg loss -$35.48  break-even 88.5%

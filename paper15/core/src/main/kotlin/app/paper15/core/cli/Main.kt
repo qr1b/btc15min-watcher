@@ -26,6 +26,7 @@ fun main(args: Array<String>) = runBlocking {
     when (args.firstOrNull() ?: "live") {
         "live" -> live()
         "backtest" -> backtest(args.getOrNull(1)?.toLongOrNull() ?: 7)
+        "validate" -> validate(args.getOrNull(1)?.toLongOrNull() ?: 60, args.getOrNull(2)?.toLongOrNull() ?: 30)
         "optimize" -> optimize(args.getOrNull(1)?.toLongOrNull() ?: 30, args.getOrNull(2)?.toDoubleOrNull() ?: 0.3)
         else -> println("usage: live | backtest [days]")
     }
@@ -149,6 +150,31 @@ private suspend fun optimize(days: Long, holdout: Double) {
     )) {
         val r = OptimizerRow(bt.run(split.train, cfg, 1000 * CC_PER_DOLLAR), bt.run(split.test, cfg, 1000 * CC_PER_DOLLAR))
         println("baseline $name: " + line(r))
+    }
+}
+
+/** Runs fixed candidate rules on an older window that no search has seen. */
+private suspend fun validate(fromDaysAgo: Long, toDaysAgo: Long) {
+    val k = KalshiApi()
+    val fees = k.series().feeModel(FeeModel.PRECISION_DIRECT)
+    val now = Instant.now().epochSecond
+    val markets = HistoryLoader(k, CoinbaseApi(), MemoryHistoryCache()).load(now - fromDaysAgo * 86_400, now - toDaysAgo * 86_400)
+    println("unseen window: ${markets.size} markets ${day(markets.first().closeTs)} .. ${day(markets.last().closeTs)}")
+    val base = AutoConfig(sizeDollarsCc = 50 * CC_PER_DOLLAR, maxEntriesPerMarket = 1, stopLossEnabled = false)
+    val c = listOf(
+        "A 90-94% <=3:00 \$40 cush, gap \$0" to base.copy(oddsMin = 900, oddsMax = 940, maxSecondsLeft = 180, cushionUsd = 40.0, gapEnabled = true, gapUsd = 0.0),
+        "B 90-94% <=3:00 \$60 cush, gap \$0" to base.copy(oddsMin = 900, oddsMax = 940, maxSecondsLeft = 180, cushionUsd = 60.0, gapEnabled = true, gapUsd = 0.0),
+        "C 80-94% <=3:00 \$60 cush, gap \$0" to base.copy(oddsMin = 800, oddsMax = 940, maxSecondsLeft = 180, cushionUsd = 60.0, gapEnabled = true, gapUsd = 0.0),
+        "D 90-94% <=3:00 \$40 cush, no gap" to base.copy(oddsMin = 900, oddsMax = 940, maxSecondsLeft = 180, cushionUsd = 40.0),
+        "Top-by-train 80-99% <=3:00 \$80 cush" to base.copy(oddsMin = 800, oddsMax = 990, maxSecondsLeft = 180, cushionUsd = 80.0),
+        "Baseline 85-90% <=4:00 \$40, \$20 stop" to base.copy(stopLossEnabled = true, stopLossCc = 20 * CC_PER_DOLLAR),
+    )
+    val bt = Backtester(fees)
+    for ((name, cfg) in c) {
+        val s = bt.run(markets, cfg, 1000 * CC_PER_DOLLAR).stats
+        println("%-40s %4d tr  win %5.1f%%  net %10s  dd %9s  avg win %s  avg loss %s  break-even %.1f%%".format(
+            name, s.trades, s.winRate * 100, Fmt.signedMoney(s.netCc), Fmt.money(s.maxDrawdownCc),
+            Fmt.signedMoney(s.avgWinCc), Fmt.signedMoney(s.avgLossCc), s.breakEvenWinRate * 100))
     }
 }
 
