@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
+<title>NQ ORB Backtester</title>
+<style>
+:root{--bg:#07090f;--ink:#f3f5fb;--mute:#9aa3b8;--edge:rgba(255,255,255,.12);--glass:rgba(255,255,255,.055);--inner:rgba(255,255,255,.07);--gain:#338ced;--loss:#eb6263;--acc:#8b7bff;--warn:#fbb315;--grid:rgba(255,255,255,.08)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{min-height:100vh;padding:calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bottom) + 28px);overflow-x:hidden}
+body::before{content:"";position:fixed;inset:-20%;z-index:-1;background:radial-gradient(40% 30% at 15% 10%,rgba(51,140,237,.22),transparent 70%),radial-gradient(45% 35% at 90% 30%,rgba(139,123,255,.26),transparent 70%),radial-gradient(50% 40% at 30% 95%,rgba(51,140,237,.10),transparent 70%)}
+.card{background:var(--glass);border:1px solid var(--edge);border-radius:20px;padding:14px;margin-bottom:12px;backdrop-filter:blur(26px) saturate(170%);-webkit-backdrop-filter:blur(26px) saturate(170%);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 10px 30px rgba(0,0,0,.35);min-width:0}
+h1{font-size:19px;margin:0}
+h2{font-size:15px;margin:0 0 10px;font-weight:650}
+.sub{color:var(--mute);font-size:12.5px}
+.row{display:flex;align-items:center;gap:8px}
+.between{justify-content:space-between}
+.wrap{flex-wrap:wrap}
+button,select,input{font:inherit;color:var(--ink)}
+button{background:var(--inner);border:1px solid var(--edge);border-radius:12px;padding:9px 13px;cursor:pointer}
+button.pri{background:linear-gradient(180deg,#9a8cff,#6f5ef0);border-color:transparent;font-weight:650}
+button:disabled{opacity:.5}
+.tabs{display:flex;gap:4px;background:var(--glass);border:1px solid var(--edge);border-radius:14px;padding:4px;margin:10px 0 12px;position:sticky;top:calc(env(safe-area-inset-top) + 4px);z-index:5;backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px)}
+.tabs button{flex:1;border:0;background:transparent;padding:8px 4px;border-radius:10px;color:var(--mute);font-size:14px}
+.tabs button.on{background:rgba(255,255,255,.13);color:var(--ink);font-weight:650}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:6px 11px;border-radius:999px;font-size:13px}
+.chip.on{background:rgba(139,123,255,.30);border-color:rgba(139,123,255,.7)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mute);min-width:0}
+label.f select,label.f input{background:rgba(0,0,0,.25);border:1px solid var(--edge);border-radius:10px;padding:8px 9px;width:100%;min-width:0;font-size:14.5px}
+input[type=date],input[type=time]{color-scheme:dark}
+.hint{font-size:11.5px;color:var(--mute)}
+details>summary{list-style:none;cursor:pointer}
+details>summary::-webkit-details-marker{display:none}
+.caret{transition:transform .2s;color:var(--mute)}
+details[open] .caret{transform:rotate(90deg)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{background:var(--inner);border-radius:14px;padding:9px 10px;min-width:0}
+.tile .k{font-size:11.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .v{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.hero .big{font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.sign{display:inline-block;width:1.1em;text-align:center;font-weight:700}
+.chart{position:relative;width:100%}
+.chart canvas{width:100%;display:block;touch-action:pan-y}
+.tip{position:absolute;pointer-events:none;background:rgba(14,17,28,.96);border:1px solid var(--edge);border-radius:10px;padding:6px 9px;font-size:12px;white-space:nowrap;display:none;z-index:3;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
+th{color:var(--mute);font-weight:500;text-align:right;padding:5px 4px}
+td{text-align:right;padding:5px 4px;border-top:1px solid var(--grid)}
+th:first-child,td:first-child{text-align:left}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.cal{table-layout:fixed}.cal th{font-size:11px;padding:4px 0;text-align:center}.cal td{border:2px solid transparent;border-radius:6px;font-size:9.5px;padding:6px 0;text-align:center;letter-spacing:-.4px;overflow:hidden}.cal td:first-child{text-align:left;font-size:11px}
+.trade{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;padding:10px 4px;border-top:1px solid var(--grid);cursor:pointer;align-items:center}
+.trade:first-child{border-top:0}
+.side{font-size:11px;font-weight:700;border-radius:6px;padding:3px 6px;text-align:center;min-width:44px}
+.side.L{background:rgba(51,140,237,.22);color:#9dc8f7}
+.side.S{background:rgba(231,102,36,.22);color:#f5b08a}
+.num{font-variant-numeric:tabular-nums}
+.muted{color:var(--mute)}
+.warn{color:var(--warn)}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:20;display:none;align-items:flex-end}
+.sheet.on{display:flex}
+.sheet .card{width:100%;margin:0;border-radius:22px 22px 0 0;max-height:92vh;overflow:auto;padding-bottom:calc(env(safe-area-inset-bottom) + 16px);background:rgba(16,19,30,.97)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--mute);margin-top:6px}
+.legend i{display:inline-block;width:12px;height:3px;border-radius:2px;vertical-align:middle;margin-right:5px}
+.sweep td{border:2px solid transparent;border-radius:6px;cursor:pointer;font-size:12px;padding:8px 4px;text-align:center}
+.sweep th{text-align:center}
+.bar{height:6px;border-radius:3px;background:var(--inner);overflow:hidden;margin-top:6px}
+.bar>div{height:100%;background:var(--acc);width:0}
+.hide{display:none!important}
+p{margin:6px 0}
+ul{margin:6px 0;padding-left:18px}
+li{margin:3px 0}
+</style>
+</head>
+<body>
+
+<div class="row between">
+  <div>
+    <h1>NQ 15-min ORB Backtester</h1>
+    <div class="sub" id="dsSub">Loading data…</div>
+  </div>
+  <div class="sub" id="ver"></div>
+</div>
+
+<div class="tabs" id="tabs">
+  <button data-t="res" class="on">Results</button>
+  <button data-t="trades">Trades</button>
+  <button data-t="sweep">Sweep</button>
+  <button data-t="data">Data</button>
+</div>
+
+<!-- ============ RESULTS ============ -->
+<section id="t-res">
+  <div class="card">
+    <div class="chips" id="dsChips"></div>
+    <div class="row wrap" style="margin-top:10px;gap:8px">
+      <label class="f" style="flex:1"><span>From</span><input type="date" id="from"></label>
+      <label class="f" style="flex:1"><span>To</span><input type="date" id="to"></label>
+    </div>
+    <div class="chips" style="margin-top:8px" id="rangeChips">
+      <button class="chip" data-r="3m">3 months</button>
+      <button class="chip" data-r="1y">1 year</button>
+      <button class="chip" data-r="3y">3 years</button>
+      <button class="chip" data-r="all">All</button>
+    </div>
+  </div>
+
+  <details class="card" id="setCard">
+    <summary class="row between"><h2 style="margin:0">Strategy settings</h2><span class="sub" id="setSum"></span><span class="caret">›</span></summary>
+    <div class="grid" style="margin-top:12px">
+      <label class="f"><span>Opening range</span><select id="orMin"><option value="5">First 5 min</option><option value="15">First 15 min</option><option value="30">First 30 min</option><option value="60">First 60 min</option></select></label>
+      <label class="f"><span>Entry</span><select id="entry"><option value="stop">Stop order at the break</option><option value="close">5-min close beyond range</option></select></label>
+      <label class="f"><span>Entry buffer (ticks)</span><input id="buf" type="number" min="0" step="1" inputmode="numeric"></label>
+      <label class="f"><span>Direction</span><select id="dir"><option value="both">Long and short</option><option value="long">Long only</option><option value="short">Short only</option></select></label>
+      <label class="f"><span>Trades per day</span><select id="maxTrades"><option value="1">1</option><option value="2">2 (second in the other direction)</option></select></label>
+      <label class="f"><span>No new entries after</span><input id="lastEntry" type="time" step="300"></label>
+      <label class="f"><span>Stop loss</span><select id="stop"><option value="range">Other side of range</option><option value="mid">Middle of range</option><option value="pts">Fixed points</option></select></label>
+      <label class="f" id="stopPtsF"><span>Stop (points)</span><input id="stopPts" type="number" min="1" step="1" inputmode="decimal"></label>
+      <label class="f"><span>Target (R, 0 = none)</span><input id="tgtR" type="number" min="0" step="0.25" inputmode="decimal"></label>
+      <label class="f"><span>Breakeven stop at (R, 0 = off)</span><input id="beR" type="number" min="0" step="0.25" inputmode="decimal"></label>
+      <label class="f"><span>Flat by (exit time)</span><input id="flat" type="time" step="300"></label>
+      <label class="f"><span>Skip if range under (pts)</span><input id="minW" type="number" min="0" step="1" inputmode="decimal"></label>
+      <label class="f"><span>Skip if range over (pts, 0 = off)</span><input id="maxW" type="number" min="0" step="1" inputmode="decimal"></label>
+      <label class="f"><span>Contract</span><select id="contract"><option value="NQ">NQ ($20 / point)</option><option value="MNQ">MNQ ($2 / point)</option></select></label>
+      <label class="f"><span>Contracts</span><input id="qty" type="number" min="1" step="1" inputmode="numeric"></label>
+      <label class="f"><span>Commission ($ round trip, each)</span><input id="comm" type="number" min="0" step="0.1" inputmode="decimal"></label>
+      <label class="f"><span>Slippage (ticks per side)</span><input id="slip" type="number" min="0" step="1" inputmode="numeric"></label>
+      <label class="f"><span>Starting account ($)</span><input id="capital" type="number" min="1" step="1000" inputmode="numeric"></label>
+    </div>
+    <div class="hint" style="margin:12px 0 6px">Trade on these days</div>
+    <div class="chips" id="dows"></div>
+    <div class="row" style="margin-top:12px;gap:8px">
+      <button id="reset">Reset to defaults</button>
+    </div>
+  </details>
+
+  <div class="card" id="resCard">
+    <div class="sub">Loading…</div>
+  </div>
+
+  <div class="card">
+    <h2>Equity</h2>
+    <div class="chart" id="eqChart"><canvas height="200"></canvas><div class="tip"></div></div>
+    <h2 style="margin-top:14px">Drawdown</h2>
+    <div class="chart" id="ddChart"><canvas height="110"></canvas><div class="tip"></div></div>
+  </div>
+
+  <div class="card">
+    <h2>Monthly P&amp;L</h2>
+    <div class="scroll" id="cal"></div>
+    <div class="hint" style="margin-top:6px">Dollars per month (k = thousands). Blue cells made money, red cells lost money; darker means bigger. Yearly totals are under Breakdown.</div>
+  </div>
+
+  <div class="card">
+    <h2>Breakdown</h2>
+    <div class="scroll" id="brk"></div>
+  </div>
+</section>
+
+<!-- ============ TRADES ============ -->
+<section id="t-trades" class="hide">
+  <div class="card">
+    <div class="row between"><h2 style="margin:0" id="trCount">Trades</h2>
+      <select id="trFilter" style="background:rgba(0,0,0,.25);border:1px solid var(--edge);border-radius:10px;padding:6px 8px">
+        <option value="all">All</option><option value="win">Winners</option><option value="loss">Losers</option><option value="L">Longs</option><option value="S">Shorts</option>
+      </select>
+    </div>
+    <div class="hint" style="margin:4px 0 6px">Newest first. Tap a trade to see that day's chart.</div>
+    <div id="trList"></div>
+    <button id="trMore" style="width:100%;margin-top:8px" class="hide">Show more</button>
+  </div>
+</section>
+
+<!-- ============ SWEEP ============ -->
+<section id="t-sweep" class="hide">
+  <div class="card">
+    <h2>Parameter sweep</h2>
+    <p class="sub">Runs your settings again for every opening-range length and target, on the same dates. Tap a cell to use it.</p>
+    <div class="row wrap" style="gap:8px;margin:10px 0">
+      <label class="f" style="flex:1"><span>Show</span><select id="swMetric"><option value="net">Net profit</option><option value="pf">Profit factor</option><option value="win">Win rate</option><option value="dd">Max drawdown</option><option value="exp">Average R per trade</option></select></label>
+      <button class="pri" id="swRun" style="align-self:flex-end">Run sweep</button>
+    </div>
+    <div class="scroll" id="swOut"></div>
+    <p class="hint warn" style="margin-top:10px">⚠ The best cell here is picked with hindsight. Check it still holds on dates you did not tune it on (for example tune on the long history, then check on the futures data) before trusting it.</p>
+  </div>
+</section>
+
+<!-- ============ DATA ============ -->
+<section id="t-data" class="hide">
+  <div class="card">
+    <h2>Market data</h2>
+    <div id="dataInfo"></div>
+    <button class="pri" id="dl" style="width:100%;margin-top:10px">Download latest NQ futures bars</button>
+    <div class="hint" id="dlMsg" style="margin-top:6px">Fetches the last 60 days of 5-minute NQ=F bars from Yahoo Finance and adds any new days to what's on this phone.</div>
+  </div>
+  <div class="card">
+    <h2>How the backtest works</h2>
+    <ul class="sub">
+      <li><b>Opening range</b>: high and low of the first 15 minutes (by default) after the 9:30 New York open, from 5-minute bars.</li>
+      <li><b>Entry</b>: a stop order one tick (the buffer) beyond the range high (long) or low (short), or the close of a 5-minute bar beyond it. If the market opens a bar past the level, the fill is at that bar's open.</li>
+      <li><b>Stop and target</b>: the risk (R) is entry to stop. The target is a limit order at the chosen multiple of R. Slippage is added to entries, stops and time exits; limit targets fill at their price.</li>
+      <li><b>Same-bar rule</b>: inside a 5-minute bar the order of the high and low is unknown. If a bar touches both the stop and the target, the backtest counts the stop (the worse case). Results can only be better than this, not worse.</li>
+      <li><b>Exit by time</b>: anything still open is closed at the close of the last bar before the flat-by time (13:00 on half-days).</li>
+      <li><b>Costs</b>: commission per contract per round trip, plus slippage. NQ ticks are 0.25 points ($5 on NQ, $0.50 on MNQ).</li>
+      <li><b>Days</b>: regular sessions only (NYSE trading days, 9:30–16:00 New York). Days missing opening-range bars are skipped.</li>
+      <li><b>Sharpe</b>: mean over standard deviation of daily P&amp;L (days with a valid range, traded or not), times √252.</li>
+    </ul>
+    <p class="hint">This is a historical simulation for research, not trading advice. Past results do not predict future ones.</p>
+  </div>
+</section>
+
+<div class="sheet" id="sheet"><div class="card" id="sheetCard"></div></div>
+
+<script>
+/*ENGINE*/
+const TICK = 0.25, OPEN = 570;
+const CONTRACTS = {NQ: {pv: 20, comm: 4.0}, MNQ: {pv: 2, comm: 1.5}};
+
+/** Parses "date,time,open,high,low,close,volume" rows into a Map date -> Map minute -> bar. */
+function parseCSV(text, into) {
+  into = into || new Map();
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    let j = text.indexOf('\n', i);
+    if (j < 0) j = n;
+    const line = text.slice(i, j);
+    i = j + 1;
+    const c0 = line.charCodeAt(0);
+    if (!(c0 >= 48 && c0 <= 57)) continue; // header or blank
+    const p = line.split(',');
+    if (p.length < 6) continue;
+    const t = +p[1], m = Math.floor(t / 100) * 60 + t % 100;
+    let day = into.get(p[0]);
+    if (!day) { day = new Map(); into.set(p[0], day); }
+    day.set(m, {m, o: +p[2], h: +p[3], l: +p[4], c: +p[5]});
+  }
+  return into;
+}
+
+/** Map form -> sorted array of {d, ymd, dow, bars[]}. */
+function toDays(map) {
+  const out = [];
+  for (const [d, bm] of map) {
+    const bars = [...bm.values()].sort((a, b) => a.m - b.m);
+    const y = +d.slice(0, 4), mo = +d.slice(4, 6) - 1, dd = +d.slice(6, 8);
+    out.push({d, ymd: +d, dow: new Date(Date.UTC(y, mo, dd)).getUTCDay(), bars});
+  }
+  return out.sort((a, b) => a.ymd - b.ymd);
+}
+
+/**
+ * Runs the opening range breakout over days. P (all prices in index points, times in minutes after midnight New York):
+ *  orMin, entry ('stop'|'close'), bufTicks, dir ('both'|'long'|'short'), maxTrades, lastEntry, flat,
+ *  stop ('range'|'mid'|'pts'), stopPts, tgtR (0 = none), beR (0 = off), minW, maxW, dows[7] booleans,
+ *  pv ($ per point), qty, comm ($ per contract round trip), slipTicks, from, to (YYYYMMDD numbers)
+ */
+function backtest(days, P) {
+  const buf = P.bufTicks * TICK, slip = P.slipTicks * TICK, orEnd = OPEN + P.orMin, need = P.orMin / 5;
+  const trades = [], daily = [];
+  let missing = 0, filtered = 0, ambiguous = 0;
+  for (const day of days) {
+    if (day.ymd < P.from || day.ymd > P.to || !P.dows[day.dow]) continue;
+    const bars = day.bars;
+    let hi = -Infinity, lo = Infinity, n = 0, i = 0;
+    while (i < bars.length && bars[i].m < orEnd) {
+      const b = bars[i++];
+      if (b.m >= OPEN) { if (b.h > hi) hi = b.h; if (b.l < lo) lo = b.l; n++; }
+    }
+    if (n < need || !bars.length || bars[0].m !== OPEN) { missing++; continue; }
+    const w = hi - lo;
+    if ((P.minW > 0 && w < P.minW) || (P.maxW > 0 && w > P.maxW)) { filtered++; daily.push({d: day.d, ymd: day.ymd, pnl: 0, n: 0}); continue; }
+
+    let pos = null, count = 0, firstDir = 0, dayPnl = 0, last = null;
+    const close = (exit, why, tOut) => {
+      const pts = (exit - pos.entry) * pos.dir;
+      const usd = pts * P.pv * P.qty - P.comm * P.qty;
+      trades.push({d: day.d, ymd: day.ymd, dir: pos.dir, entry: pos.entry, exit, stop0: pos.stop0, tgt: pos.tgt, risk: pos.risk,
+        tIn: pos.tIn, tOut, why, pts, usd, r: pts / pos.risk, mfe: pos.mfe / pos.risk, mae: pos.mae / pos.risk, hi, lo});
+      dayPnl += usd;
+      pos = null;
+    };
+    for (; i < bars.length; i++) {
+      const b = bars[i];
+      if (b.m >= P.flat) break;
+      last = b;
+      let enteredNow = false;
+      if (!pos && count < P.maxTrades && b.m < P.lastEntry) {
+        const allowL = P.dir !== 'short' && firstDir !== 1, allowS = P.dir !== 'long' && firstDir !== -1;
+        const lt = hi + buf, st = lo - buf;
+        let dir = 0, px = 0;
+        if (P.entry === 'stop') {
+          const lh = allowL && b.h >= lt, sh = allowS && b.l <= st;
+          if (lh && sh) dir = b.o >= lt ? 1 : b.o <= st ? -1 : (lt - b.o <= b.o - st ? 1 : -1); // nearest level first
+          else dir = lh ? 1 : sh ? -1 : 0;
+          if (dir === 1) px = Math.max(lt, b.o) + slip;
+          else if (dir === -1) px = Math.min(st, b.o) - slip;
+        } else {
+          if (allowL && b.c > lt) { dir = 1; px = b.c + slip; }
+          else if (allowS && b.c < st) { dir = -1; px = b.c - slip; }
+        }
+        if (dir) {
+          const stop = P.stop === 'range' ? (dir === 1 ? lo : hi) : P.stop === 'mid' ? (hi + lo) / 2 : px - dir * P.stopPts;
+          const risk = (px - stop) * dir;
+          if (risk >= TICK) {
+            pos = {dir, entry: px, stop, stop0: stop, risk, tgt: P.tgtR > 0 ? px + dir * P.tgtR * risk : null, tIn: b.m, be: false, mfe: 0, mae: 0};
+            count++;
+            if (!firstDir) firstDir = dir;
+            enteredNow = true;
+          }
+        }
+      }
+      if (!pos) continue;
+      if (enteredNow && P.entry === 'close') continue; // filled at this bar's close: manage from the next bar
+      const d = pos.dir;
+      const fav = d === 1 ? b.h - pos.entry : pos.entry - b.l, adv = d === 1 ? pos.entry - b.l : b.h - pos.entry;
+      if (fav > pos.mfe) pos.mfe = fav;
+      if (adv > pos.mae) pos.mae = adv;
+      const stopHit = d === 1 ? b.l <= pos.stop : b.h >= pos.stop;
+      const tgtHit = pos.tgt !== null && (d === 1 ? b.h >= pos.tgt : b.l <= pos.tgt);
+      if (stopHit) {
+        if (tgtHit) ambiguous++;
+        const gap = !enteredNow && (d === 1 ? b.o <= pos.stop : b.o >= pos.stop);
+        close((gap ? b.o : pos.stop) - d * slip, pos.be ? 'breakeven' : 'stop', b.m + 5);
+        continue;
+      }
+      if (tgtHit) {
+        const gap = !enteredNow && (d === 1 ? b.o >= pos.tgt : b.o <= pos.tgt);
+        close(gap ? b.o : pos.tgt, 'target', b.m + 5);
+        continue;
+      }
+      // Breakeven only takes effect from the next bar (we can't know the order inside this one)
+      if (P.beR > 0 && !pos.be && fav >= P.beR * pos.risk) { pos.stop = pos.entry; pos.be = true; }
+    }
+    if (pos && last) close(last.c - pos.dir * slip, 'time', last.m + 5);
+    daily.push({d: day.d, ymd: day.ymd, pnl: dayPnl, n: count});
+  }
+  return {trades, daily, missing, filtered, ambiguous};
+}
+
+function summarize(res, capital) {
+  const T = res.trades, s = {n: T.length, days: res.daily.length};
+  let gp = 0, gl = 0, w = 0, l = 0, sumR = 0, eq = 0, peak = 0, dd = 0, ddPct = 0, streak = 0, worstStreak = 0;
+  for (const t of T) {
+    if (t.usd > 0) { gp += t.usd; w++; streak = 0; } else { gl -= t.usd; l++; if (++streak > worstStreak) worstStreak = streak; }
+    sumR += t.r;
+  }
+  const eqCurve = [];
+  for (const d of res.daily) {
+    eq += d.pnl;
+    if (eq > peak) peak = eq;
+    const cur = peak - eq;
+    if (cur > dd) dd = cur;
+    const pct = cur / (capital + peak);
+    if (pct > ddPct) ddPct = pct;
+    eqCurve.push({ymd: d.ymd, d: d.d, eq, dd: -cur});
+  }
+  const pnls = res.daily.map(d => d.pnl);
+  const mean = pnls.reduce((a, b) => a + b, 0) / (pnls.length || 1);
+  const sd = Math.sqrt(pnls.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, pnls.length - 1));
+  Object.assign(s, {
+    net: gp - gl, gp, gl, wins: w, losses: l, winRate: T.length ? w / T.length : 0,
+    pf: gl > 0 ? gp / gl : (gp > 0 ? Infinity : 0), avgWin: w ? gp / w : 0, avgLoss: l ? -gl / l : 0,
+    exp: T.length ? (gp - gl) / T.length : 0, avgR: T.length ? sumR / T.length : 0,
+    maxDD: dd, maxDDPct: ddPct, sharpe: sd > 0 ? mean / sd * Math.sqrt(252) : 0, ret: (gp - gl) / capital,
+    worstStreak, eqCurve, best: pnls.length ? Math.max(...pnls) : 0, worst: pnls.length ? Math.min(...pnls) : 0,
+    traded: res.daily.filter(d => d.n > 0).length
+  });
+  return s;
+}
+
+/* NYSE trading days, for bars downloaded on the phone */
+function nyseHolidays(y) {
+  const D = (m, d) => new Date(Date.UTC(y, m, d));
+  const nth = (m, wd, k) => { const d = D(m, 1); d.setUTCDate(1 + (wd - d.getUTCDay() + 7) % 7 + 7 * (k - 1)); return d; };
+  const lastWd = (m, wd) => { const d = D(m + 1, 0); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() - wd + 7) % 7); return d; };
+  const obs = d => { const w = d.getUTCDay(); if (w === 6) d.setUTCDate(d.getUTCDate() - 1); else if (w === 0) d.setUTCDate(d.getUTCDate() + 1); return d; };
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d4 = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25),
+    g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d4 - g + 15) % 30, i = Math.floor(c / 4), k = c % 4,
+    l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const easter = D(Math.floor((h + l - 7 * m + 114) / 31) - 1, (h + l - 7 * m + 114) % 31 + 1);
+  const gf = new Date(easter); gf.setUTCDate(gf.getUTCDate() - 2);
+  const list = [nth(0, 1, 3), nth(1, 1, 3), gf, lastWd(4, 1), obs(D(6, 4)), nth(8, 1, 1), nth(10, 4, 4), obs(D(11, 25))];
+  if (D(0, 1).getUTCDay() !== 6) list.push(obs(D(0, 1)));
+  if (y >= 2022) list.push(obs(D(5, 19)));
+  return new Set(list.map(x => x.toISOString().slice(0, 10).replace(/-/g, '')));
+}
+const SPECIAL_CLOSED = new Set(['20181205', '20250109']);
+function isTradingDay(ymdStr) {
+  const y = +ymdStr.slice(0, 4), dt = new Date(Date.UTC(y, +ymdStr.slice(4, 6) - 1, +ymdStr.slice(6, 8)));
+  const w = dt.getUTCDay();
+  return w > 0 && w < 6 && !nyseHolidays(y).has(ymdStr) && !SPECIAL_CLOSED.has(ymdStr);
+}
+
+/** Yahoo chart JSON -> CSV rows (regular hours, finished sessions only). */
+function yahooToCSV(json, nowMs) {
+  const r = JSON.parse(json).chart.result[0];
+  const ts = r.timestamp || [], q = r.indicators.quote[0];
+  const fmt = new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  const parts = t => { const o = {}; for (const p of fmt.formatToParts(new Date(t))) o[p.type] = p.value; return o; };
+  const now = parts(nowMs), today = now.year + now.month + now.day, nowMin = +now.hour * 60 + +now.minute;
+  const rows = new Map();
+  for (let i = 0; i < ts.length; i++) {
+    const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
+    if (o == null || h == null || l == null || c == null) continue;
+    const p = parts(ts[i] * 1000), d = p.year + p.month + p.day, m = +p.hour * 60 + +p.minute;
+    if (m < OPEN || m >= 960 || m % 5 || !isTradingDay(d)) continue;
+    if (d > today || (d === today && nowMin < 975)) continue; // session not finished yet
+    const r2 = x => +x.toFixed(2);
+    rows.set(d + ',' + p.hour + p.minute, [r2(o), r2(h), r2(l), r2(c), q.volume[i] || 0].join(','));
+  }
+  return rows;
+}
+/*END ENGINE*/
+
+/* ---------------- app ---------------- */
+const $ = id => document.getElementById(id);
+const N = window.N;
+const DATASETS = {
+  nq: {name: 'NQ futures', file: 'nq_5m.csv', live: 'nq_live.csv', src: 'CME E-mini Nasdaq-100 futures, continuous front month (Yahoo Finance NQ=F)'},
+  ndx: {name: 'Nasdaq-100, since 2018', file: 'ndx_5m.csv', src: 'Nasdaq-100 index CFD (Dukascopy USATECHIDXUSD). It moves with NQ futures point for point, offset by the futures premium, so it stands in for the years that free futures data doesn\'t cover.'}
+};
+const DEFAULTS = {ds: 'nq', range: 'all', from: '', to: '', orMin: 15, entry: 'stop', buf: 1, dir: 'both', maxTrades: 1, lastEntry: '12:00', stop: 'range', stopPts: 20, tgtR: 2, beR: 0, flat: '16:00', minW: 0, maxW: 0, contract: 'NQ', qty: 1, comm: 4, slip: 1, capital: 50000, dows: [false, true, true, true, true, true, false]};
+let S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('orb') || '{}'));
+const cache = {};
+let meta = {};
+let last = null;
+
+const fmtUsd = (x, sign = true) => {
+  const s = Math.abs(x).toLocaleString('en-US', {maximumFractionDigits: Math.abs(x) < 100 ? 2 : 0});
+  return (x < 0 ? '−$' : sign && x > 0 ? '+$' : '$') + s;
+};
+const fmtUsdC = x => Math.abs(x) >= 100000 ? (x < 0 ? '−' : x > 0 ? '+' : '') + shortUsd(Math.abs(x)) : fmtUsd(x);
+const fmtR = x => (Math.abs(x) < 0.005 ? '0.00' : (x > 0 ? '+' : '−') + Math.abs(x).toFixed(2)) + 'R';
+const fmtPct = x => (x * 100).toFixed(1) + '%';
+const fmtDate = d => { const dt = new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8))); return dt.toLocaleDateString('en-US', {timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric'}); };
+const fmtTime = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + (m || 0); };
+const isoToYmd = s => +String(s).replace(/-/g, '');
+const ymdToIso = d => String(d).slice(0, 4) + '-' + String(d).slice(4, 6) + '-' + String(d).slice(6, 8);
+const px = x => x.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+
+function save() { localStorage.setItem('orb', JSON.stringify(S)); }
+
+function loadDataset(key) {
+  if (cache[key]) return cache[key];
+  const ds = DATASETS[key];
+  const map = parseCSV(N ? N.asset(ds.file) : '');
+  if (ds.live && N) parseCSV(N.readFile(ds.live), map); // bars downloaded on this phone
+  return (cache[key] = toDays(map));
+}
+
+/* ---------- settings form ---------- */
+const FIELDS = ['orMin', 'entry', 'buf', 'dir', 'maxTrades', 'lastEntry', 'stop', 'stopPts', 'tgtR', 'beR', 'flat', 'minW', 'maxW', 'contract', 'qty', 'comm', 'slip', 'capital'];
+const NUMERIC = new Set(['orMin', 'buf', 'maxTrades', 'stopPts', 'tgtR', 'beR', 'minW', 'maxW', 'qty', 'comm', 'slip', 'capital']);
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function fillForm() {
+  for (const f of FIELDS) $(f).value = S[f];
+  $('stopPtsF').classList.toggle('hide', S.stop !== 'pts');
+  $('dows').innerHTML = [1, 2, 3, 4, 5].map(i => `<button class="chip ${S.dows[i] ? 'on' : ''}" data-d="${i}">${DOW[i]}</button>`).join('');
+  $('dsChips').innerHTML = Object.entries(DATASETS).map(([k, d]) => `<button class="chip ${S.ds === k ? 'on' : ''}" data-k="${k}">${d.name}</button>`).join('');
+  for (const b of $('rangeChips').children) b.classList.toggle('on', b.dataset.r === S.range);
+  $('setSum').textContent = `${S.orMin}m · ${S.tgtR > 0 ? S.tgtR + 'R' : 'no target'} · ${S.contract}`;
+}
+
+function params() {
+  const c = CONTRACTS[S.contract];
+  return {orMin: S.orMin, entry: S.entry, bufTicks: S.buf, dir: S.dir, maxTrades: S.maxTrades, lastEntry: toMin(S.lastEntry), flat: toMin(S.flat),
+    stop: S.stop, stopPts: S.stopPts, tgtR: S.tgtR, beR: S.beR, minW: S.minW, maxW: S.maxW, dows: S.dows,
+    pv: c.pv, qty: S.qty, comm: S.comm, slipTicks: S.slip, from: isoToYmd(S.from), to: isoToYmd(S.to)};
+}
+
+function applyRange(days) {
+  if (!days.length) return;
+  const first = days[0].ymd, lastD = days[days.length - 1].ymd;
+  if (S.range !== 'custom') {
+    const end = new Date(ymdToIso(lastD) + 'T00:00:00Z');
+    const back = {'3m': [0, 3], '1y': [1, 0], '3y': [3, 0]}[S.range];
+    let start = first;
+    if (back) { end.setUTCFullYear(end.getUTCFullYear() - back[0]); end.setUTCMonth(end.getUTCMonth() - back[1]); start = Math.max(first, isoToYmd(end.toISOString().slice(0, 10))); }
+    S.from = ymdToIso(start); S.to = ymdToIso(lastD);
+  }
+  $('from').value = S.from; $('to').value = S.to;
+  $('from').min = $('to').min = ymdToIso(first);
+  $('from').max = $('to').max = ymdToIso(lastD);
+}
+
+let timer = 0;
+function schedule() { clearTimeout(timer); timer = setTimeout(run, 200); }
+
+function bindForm() {
+  for (const f of FIELDS) $(f).addEventListener('change', () => {
+    let v = $(f).value;
+    if (NUMERIC.has(f)) { v = parseFloat(v); if (!isFinite(v) || v < 0) v = DEFAULTS[f]; }
+    if (f === 'contract') S.comm = CONTRACTS[v].comm;
+    if (f === 'qty' || f === 'capital') v = Math.max(1, Math.round(v));
+    if ((f === 'lastEntry' || f === 'flat') && !/^\d\d:\d\d$/.test(v)) v = DEFAULTS[f];
+    S[f] = v; save(); fillForm(); schedule();
+  });
+  $('dows').addEventListener('click', e => { const d = e.target.dataset.d; if (!d) return; S.dows[d] = !S.dows[d]; save(); fillForm(); schedule(); });
+  $('dsChips').addEventListener('click', e => { const k = e.target.dataset.k; if (!k) return; S.ds = k; if (S.range === 'custom') S.range = 'all'; save(); fillForm(); schedule(); });
+  $('rangeChips').addEventListener('click', e => { const r = e.target.dataset.r; if (!r) return; S.range = r; save(); fillForm(); schedule(); });
+  for (const id of ['from', 'to']) $(id).addEventListener('change', () => { if (!$(id).value) return; S[id] = $(id).value; S.range = 'custom'; save(); fillForm(); schedule(); });
+  $('reset').onclick = () => { const keep = {ds: S.ds}; S = Object.assign({}, DEFAULTS, keep, {dows: DEFAULTS.dows.slice()}); save(); fillForm(); schedule(); };
+}
+
+/* ---------- run ---------- */
+function run() {
+  const days = loadDataset(S.ds);
+  applyRange(days);
+  const m = meta[S.ds];
+  $('dsSub').textContent = days.length ? `${DATASETS[S.ds].name} · ${days.length.toLocaleString()} days · ${fmtDate(days[0].d)} – ${fmtDate(days[days.length - 1].d)}` : 'No data in this app for ' + DATASETS[S.ds].name;
+  if (!days.length) { $('resCard').innerHTML = `<p>No bars for this data set yet.</p><p class="sub">Open the Data tab and download the latest NQ futures bars.</p>`; return; }
+  const P = params();
+  const msg = validate(P);
+  if (msg) { $('resCard').innerHTML = `<p class="warn">${esc(msg)}</p>`; return; }
+  const t0 = performance.now();
+  const res = backtest(days, P);
+  const s = summarize(res, S.capital);
+  last = {res, s, P, ms: performance.now() - t0};
+  renderResults();
+  renderTrades(true);
+  $('swOut').innerHTML = '<p class="sub">Tap Run sweep.</p>';
+}
+
+function validate(P) {
+  const orEnd = OPEN + P.orMin;
+  if (P.lastEntry <= orEnd) return `"No new entries after" must be later than the end of the opening range (${fmtTime(orEnd)}).`;
+  if (P.flat <= orEnd) return `"Flat by" must be later than the end of the opening range (${fmtTime(orEnd)}).`;
+  if (P.stop === 'pts' && !(P.stopPts > 0)) return 'Set the stop in points.';
+  if (!P.dows.some(Boolean)) return 'Pick at least one weekday.';
+  if (P.from > P.to) return 'The start date is after the end date.';
+  return '';
+}
+
+function tile(k, v, title) { return `<div class="tile" ${title ? `title="${esc(title)}"` : ''}><div class="k">${k}</div><div class="v">${v}</div></div>`; }
+
+function renderResults() {
+  const {res, s, ms} = last;
+  const pf = s.pf === Infinity ? '∞' : s.pf.toFixed(2);
+  $('resCard').innerHTML = `
+    <div class="hero"><span class="big"><span class="sign">${s.net > 0 ? '▲' : s.net < 0 ? '▼' : ''}</span>${fmtUsd(s.net)}</span>
+      <span class="sub">${fmtPct(s.ret)} on ${fmtUsd(S.capital, false)} · ${S.qty} ${S.contract}</span></div>
+    <div class="tiles">
+      ${tile('Trades', s.n.toLocaleString())}
+      ${tile('Win rate', fmtPct(s.winRate))}
+      ${tile('Profit factor', pf)}
+      ${tile('Avg per trade', fmtUsdC(s.exp))}
+      ${tile('Avg R', fmtR(s.avgR))}
+      ${tile('Sharpe', s.sharpe.toFixed(2))}
+      ${tile('Avg win', fmtUsdC(s.avgWin))}
+      ${tile('Avg loss', fmtUsdC(s.avgLoss))}
+      ${tile('Max drawdown', fmtUsdC(-s.maxDD))}
+      ${tile('Best day', fmtUsdC(s.best))}
+      ${tile('Worst day', fmtUsdC(s.worst))}
+      ${tile('Losing streak', s.worstStreak + ' trades')}
+    </div>
+    <p class="hint" style="margin-top:10px">${s.days.toLocaleString()} sessions tested, ${s.traded.toLocaleString()} with a trade${res.filtered ? `, ${res.filtered} skipped by the range filter` : ''}${res.missing ? `, ${res.missing} skipped for missing bars` : ''}.
+    ${res.ambiguous ? `${res.ambiguous} trades touched stop and target in the same 5-minute bar and were counted as stops.` : ''} Ran in ${ms.toFixed(0)} ms.</p>`;
+  lineChart($('eqChart'), s.eqCurve, 'eq', 'var(--gain)', '#338ced', 'Equity');
+  lineChart($('ddChart'), s.eqCurve, 'dd', 'var(--loss)', '#eb6263', 'Drawdown');
+  renderCalendar(res);
+  renderBreakdown(res);
+}
+
+/* ---------- charts ---------- */
+function setupCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = +cv.getAttribute('height');
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + 'px';
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return {ctx, w, h};
+}
+function niceTicks(min, max, count) {
+  if (min === max) { min -= 1; max += 1; }
+  const step0 = (max - min) / count, mag = 10 ** Math.floor(Math.log10(step0)), r = step0 / mag;
+  const step = (r < 1.5 ? 1 : r < 3 ? 2 : r < 7 ? 5 : 10) * mag;
+  const out = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) out.push(v);
+  return out;
+}
+const shortUsd = v => { const a = Math.abs(v); const s = a >= 1e6 ? (a / 1e6).toFixed(1) + 'M' : a >= 1e3 ? (a / 1e3).toFixed(a >= 1e4 ? 0 : 1) + 'k' : a.toFixed(0); return (v < 0 ? '−$' : '$') + s; };
+
+function lineChart(box, pts, key, cssColor, hex, label) {
+  const cv = box.querySelector('canvas'), tip = box.querySelector('.tip');
+  const draw = hover => {
+    const {ctx, w, h} = setupCanvas(cv);
+    ctx.clearRect(0, 0, w, h);
+    if (!pts.length) return;
+    const vals = pts.map(p => p[key]);
+    let min = Math.min(0, ...vals), max = Math.max(0, ...vals);
+    const ticks = niceTicks(min, max, 4);
+    min = Math.min(min, ticks[0]); max = Math.max(max, ticks[ticks.length - 1]);
+    const L = 46, R = 8, T = 8, B = 20, pw = w - L - R, ph = h - T - B;
+    const X = i => L + (pts.length < 2 ? pw / 2 : i / (pts.length - 1) * pw), Y = v => T + (max - v) / (max - min || 1) * ph;
+    ctx.font = '11px system-ui'; ctx.fillStyle = '#9aa3b8'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (const t of ticks) {
+      ctx.strokeStyle = t === 0 ? 'rgba(255,255,255,.28)' : 'rgba(255,255,255,.08)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(L, Y(t)); ctx.lineTo(w - R, Y(t)); ctx.stroke();
+      ctx.fillText(shortUsd(t), L - 6, Y(t));
+    }
+    // x labels: years (or months for short spans)
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    const years = new Set(pts.map(p => p.d.slice(0, 4)));
+    let prev = '';
+    pts.forEach((p, i) => {
+      const k = years.size > 1 ? p.d.slice(0, 4) : p.d.slice(0, 6);
+      if (k !== prev) {
+        prev = k;
+        const lab = years.size > 1 ? k : new Date(Date.UTC(+k.slice(0, 4), +k.slice(4) - 1, 1)).toLocaleDateString('en-US', {month: 'short', timeZone: 'UTC'});
+        if (X(i) > L + 12 && X(i) < w - R - 12) { ctx.fillText(lab, X(i), h - B + 5); ctx.fillStyle = 'rgba(255,255,255,.06)'; ctx.fillRect(X(i), T, 1, ph); ctx.fillStyle = '#9aa3b8'; }
+      }
+    });
+    // area to zero + line
+    ctx.beginPath(); ctx.moveTo(X(0), Y(0));
+    pts.forEach((p, i) => ctx.lineTo(X(i), Y(p[key])));
+    ctx.lineTo(X(pts.length - 1), Y(0)); ctx.closePath();
+    ctx.fillStyle = hex + '22'; ctx.fill();
+    ctx.beginPath();
+    pts.forEach((p, i) => i ? ctx.lineTo(X(i), Y(p[key])) : ctx.moveTo(X(i), Y(p[key])));
+    ctx.strokeStyle = hex; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+    if (hover != null) {
+      const p = pts[hover], x = X(hover), y = Y(p[key]);
+      ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, T + ph); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fillStyle = hex; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#0b0e18'; ctx.stroke();
+      tip.innerHTML = `${fmtDate(p.d)}<br><b>${label}: ${fmtUsd(p[key], key === 'eq')}</b>`;
+      tip.style.display = 'block';
+      const tw = tip.offsetWidth;
+      tip.style.left = Math.min(Math.max(0, x - tw / 2), w - tw) + 'px';
+      tip.style.top = '-6px';
+    } else tip.style.display = 'none';
+    box._L = L; box._pw = pw; box._n = pts.length;
+  };
+  draw(null);
+  const pick = e => {
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left;
+    const i = Math.round((x - box._L) / box._pw * (box._n - 1));
+    draw(Math.max(0, Math.min(box._n - 1, i)));
+  };
+  cv.onpointerdown = cv.onpointermove = pick;
+  cv.onpointerleave = cv.onpointercancel = () => draw(null);
+  box._redraw = () => draw(null);
+}
+
+function divergingBg(v, maxAbs) {
+  if (!v || !maxAbs) return 'rgba(56,56,56,.45)';
+  const a = 0.18 + 0.62 * Math.min(1, Math.abs(v) / maxAbs);
+  return v > 0 ? `rgba(51,140,237,${a.toFixed(2)})` : `rgba(235,98,99,${a.toFixed(2)})`;
+}
+
+function renderCalendar(res) {
+  const by = new Map();
+  for (const d of res.daily) {
+    const y = d.d.slice(0, 4), m = +d.d.slice(4, 6) - 1;
+    if (!by.has(y)) by.set(y, {m: Array(12).fill(null), tot: 0});
+    const r = by.get(y); r.m[m] = (r.m[m] || 0) + d.pnl; r.tot += d.pnl;
+  }
+  let maxAbs = 0;
+  for (const r of by.values()) for (const v of r.m) if (v != null) maxAbs = Math.max(maxAbs, Math.abs(v));
+  const M = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+  const k = v => { const a = Math.abs(v), t = a >= 950 ? Math.round(a / 1000) + 'k' : Math.round(a) + ''; return (v < 0 ? '−' : '') + t; };
+  const cell = v => v == null ? '<td></td>' : `<td style="background:${divergingBg(v, maxAbs)}" title="${fmtUsd(v)}">${k(v)}</td>`;
+  $('cal').innerHTML = `<table class="cal"><tr><th style="width:34px"></th>${M.map(m => `<th>${m}</th>`).join('')}</tr>
+    ${[...by].reverse().map(([y, r]) => `<tr><td>${y}</td>${r.m.map(cell).join('')}</tr>`).join('')}</table>`;
+}
+
+function group(trades, keyFn, order) {
+  const g = new Map();
+  for (const t of trades) {
+    const k = keyFn(t);
+    if (!g.has(k)) g.set(k, {n: 0, w: 0, net: 0, r: 0});
+    const x = g.get(k); x.n++; if (t.usd > 0) x.w++; x.net += t.usd; x.r += t.r;
+  }
+  return (order || [...g.keys()]).filter(k => g.has(k)).map(k => [k, g.get(k)]);
+}
+function groupTable(title, rows) {
+  return `<tr><th style="text-align:left;padding-top:12px;color:var(--ink)">${title}</th><th>Trades</th><th>Win %</th><th>Avg R</th><th>Net</th></tr>` +
+    rows.map(([k, x]) => `<tr><td>${k}</td><td>${x.n}</td><td>${fmtPct(x.w / x.n)}</td><td>${fmtR(x.r / x.n).replace('R', '')}</td><td>${fmtUsdC(x.net)}</td></tr>`).join('');
+}
+function renderBreakdown(res) {
+  const T = res.trades;
+  if (!T.length) { $('brk').innerHTML = '<p class="sub">No trades.</p>'; return; }
+  const WHY = {target: 'Target', stop: 'Stop', breakeven: 'Breakeven stop', time: 'Flat at time'};
+  const hourKey = t => fmtTime(Math.floor(t.tIn / 30) * 30);
+  $('brk').innerHTML = `<table>
+    ${groupTable('Side', group(T, t => t.dir === 1 ? 'Long' : 'Short', ['Long', 'Short']))}
+    ${groupTable('Exit', group(T, t => WHY[t.why], Object.values(WHY)))}
+    ${groupTable('Weekday', group(T, t => DOW[new Date(ymdToIso(t.d) + 'T00:00:00Z').getUTCDay()], DOW))}
+    ${groupTable('Entry time', group(T, hourKey).sort((a, b) => a[0] < b[0] ? -1 : 1))}
+    ${groupTable('Year', group(T, t => t.d.slice(0, 4)).sort((a, b) => a[0] < b[0] ? -1 : 1))}
+  </table>`;
+}
+
+/* ---------- trades ---------- */
+let trShown = 0;
+function filteredTrades() {
+  const f = $('trFilter').value, T = last ? last.res.trades : [];
+  return T.filter(t => f === 'all' || (f === 'win' ? t.usd > 0 : f === 'loss' ? t.usd <= 0 : f === 'L' ? t.dir === 1 : t.dir === -1));
+}
+function renderTrades(reset) {
+  const T = filteredTrades();
+  if (reset) { trShown = 0; $('trList').innerHTML = ''; }
+  $('trCount').textContent = `${T.length.toLocaleString()} trades`;
+  const WHY = {target: 'target', stop: 'stop', breakeven: 'breakeven', time: 'time exit'};
+  const slice = T.slice().reverse().slice(trShown, trShown + 60);
+  $('trList').insertAdjacentHTML('beforeend', slice.map(t => `
+    <div class="trade" data-i="${last.res.trades.indexOf(t)}">
+      <span class="side ${t.dir === 1 ? 'L' : 'S'}">${t.dir === 1 ? 'LONG' : 'SHORT'}</span>
+      <div style="min-width:0"><div>${fmtDate(t.d)} <span class="muted">· ${fmtTime(t.tIn)}–${fmtTime(t.tOut)}</span></div>
+        <div class="sub num">${px(t.entry)} → ${px(t.exit)} · ${WHY[t.why]}</div></div>
+      <div style="text-align:right"><div class="num"><b>${fmtUsd(t.usd)}</b></div><div class="sub num">${fmtR(t.r)}</div></div>
+    </div>`).join(''));
+  trShown += slice.length;
+  $('trMore').classList.toggle('hide', trShown >= T.length);
+}
+
+function openTrade(t) {
+  const day = loadDataset(S.ds).find(d => d.d === t.d);
+  const same = last.res.trades.filter(x => x.d === t.d);
+  $('sheetCard').innerHTML = `
+    <div class="row between"><h2 style="margin:0">${fmtDate(t.d)}</h2><button id="shClose">Close</button></div>
+    <div class="chart" style="margin-top:10px"><canvas id="dayCv" height="300"></canvas></div>
+    <div class="legend"><span><i style="background:rgba(139,123,255,.8)"></i>Opening range</span><span><i style="background:#eb6263"></i>Stop</span><span><i style="background:#338ced"></i>Target</span><span>▲ long entry · ▼ short entry · ● exit</span></div>
+    ${same.map(x => `<div class="tiles" style="margin-top:12px">
+      ${tile('Side', x.dir === 1 ? 'Long' : 'Short')}${tile('Result', fmtUsd(x.usd))}${tile('R', fmtR(x.r))}
+      ${tile('Entry ' + fmtTime(x.tIn), px(x.entry))}${tile('Exit ' + fmtTime(x.tOut), px(x.exit))}${tile('Exit by', x.why)}
+      ${tile('Stop', px(x.stop0))}${tile('Target', x.tgt ? px(x.tgt) : '—')}${tile('Range', px(x.hi - x.lo) + ' pts')}
+      ${tile('Best (MFE)', '+' + x.mfe.toFixed(2) + 'R')}${tile('Worst (MAE)', '−' + x.mae.toFixed(2) + 'R')}${tile('Points', (x.pts >= 0 ? '+' : '') + x.pts.toFixed(2))}
+    </div>`).join('')}`;
+  $('sheet').classList.add('on');
+  $('shClose').onclick = () => $('sheet').classList.remove('on');
+  requestAnimationFrame(() => dayChart($('dayCv'), day, same));
+}
+
+function dayChart(cv, day, trades) {
+  const {ctx, w, h} = setupCanvas(cv);
+  const bars = day.bars.filter(b => b.m < 960);
+  const t0 = trades[0];
+  let lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h));
+  for (const t of trades) { lo = Math.min(lo, t.stop0, t.tgt || lo); hi = Math.max(hi, t.stop0, t.tgt || hi); }
+  const pad = (hi - lo) * 0.04; lo -= pad; hi += pad;
+  const L = 6, R = 52, T = 6, B = 18, pw = w - L - R, ph = h - T - B;
+  const slot = pw / 78, X = m => L + (m - OPEN) / 5 * slot + slot / 2, Y = v => T + (hi - v) / (hi - lo) * ph;
+  ctx.font = '11px system-ui'; ctx.fillStyle = '#9aa3b8'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  for (const t of niceTicks(lo, hi, 5)) {
+    ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(L, Y(t), pw, 1);
+    ctx.fillStyle = '#9aa3b8'; ctx.fillText(t.toLocaleString('en-US'), w - R + 4, Y(t));
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (const m of [600, 720, 840, 960]) ctx.fillText(fmtTime(m), Math.min(Math.max(X(m) - slot / 2, L + 14), L + pw - 14), h - B + 4);
+  // opening range box
+  const orEnd = OPEN + last.P.orMin;
+  ctx.fillStyle = 'rgba(139,123,255,.18)'; ctx.fillRect(L, Y(t0.hi), X(orEnd) - slot / 2 - L, Y(t0.lo) - Y(t0.hi));
+  ctx.strokeStyle = 'rgba(139,123,255,.8)'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
+  for (const v of [t0.hi, t0.lo]) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(L + pw, Y(v)); ctx.stroke(); }
+  // candles
+  const bw = Math.max(1.5, slot * 0.62);
+  ctx.setLineDash([]);
+  for (const b of bars) {
+    const up = b.c >= b.o, col = up ? '#338ced' : '#eb6263', x = X(b.m);
+    ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, Y(b.h)); ctx.lineTo(x, Y(b.l)); ctx.stroke();
+    const y1 = Y(Math.max(b.o, b.c)), y2 = Y(Math.min(b.o, b.c));
+    ctx.fillStyle = col; ctx.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
+  }
+  for (const t of trades) {
+    const x1 = X(t.tIn) - slot / 2, x2 = X(t.tOut - 5) + slot / 2;
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#eb6263'; ctx.beginPath(); ctx.moveTo(x1, Y(t.stop0)); ctx.lineTo(x2, Y(t.stop0)); ctx.stroke();
+    if (t.tgt) { ctx.strokeStyle = '#338ced'; ctx.beginPath(); ctx.moveTo(x1, Y(t.tgt)); ctx.lineTo(x2, Y(t.tgt)); ctx.stroke(); }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.beginPath(); ctx.moveTo(X(t.tIn), Y(t.entry)); ctx.lineTo(X(t.tOut - 5), Y(t.exit)); ctx.stroke();
+    // entry triangle, exit dot (white with dark ring)
+    const ex = X(t.tIn), ey = Y(t.entry), s = 7;
+    ctx.beginPath();
+    if (t.dir === 1) { ctx.moveTo(ex, ey - s); ctx.lineTo(ex - s, ey + s * .7); ctx.lineTo(ex + s, ey + s * .7); }
+    else { ctx.moveTo(ex, ey + s); ctx.lineTo(ex - s, ey - s * .7); ctx.lineTo(ex + s, ey - s * .7); }
+    ctx.closePath(); ctx.fillStyle = '#f3f5fb'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#0b0e18'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(X(t.tOut - 5), Y(t.exit), 5, 0, 7); ctx.fillStyle = '#f3f5fb'; ctx.fill(); ctx.stroke();
+  }
+}
+
+/* ---------- sweep ---------- */
+const SW_OR = [5, 15, 30, 60], SW_R = [0.5, 1, 1.5, 2, 2.5, 3, 4, 0];
+let swData = null;
+function runSweep() {
+  const days = loadDataset(S.ds), base = params();
+  swData = [];
+  for (const r of SW_R) {
+    const row = [];
+    for (const o of SW_OR) {
+      const P = Object.assign({}, base, {orMin: o, tgtR: r});
+      if (P.lastEntry <= OPEN + o || P.flat <= OPEN + o) { row.push(null); continue; }
+      const s = summarize(backtest(days, P), S.capital);
+      row.push({o, r, net: s.net, pf: s.pf, win: s.winRate, dd: -s.maxDD, exp: s.avgR, n: s.n});
+    }
+    swData.push(row);
+  }
+  renderSweep();
+}
+function renderSweep() {
+  if (!swData) return;
+  const k = $('swMetric').value;
+  const all = swData.flat().filter(Boolean);
+  const center = {net: 0, pf: 1, win: null, dd: null, exp: 0}[k];
+  const vals = all.map(c => c[k] === Infinity ? 0 : c[k]);
+  const fmt = c => k === 'net' ? shortUsd(c.net) : k === 'pf' ? (c.pf === Infinity ? '∞' : c.pf.toFixed(2)) : k === 'win' ? fmtPct(c.win) : k === 'dd' ? shortUsd(c.dd) : (c.exp >= 0 ? '+' : '') + c.exp.toFixed(2) + 'R';
+  let bg;
+  if (center !== null) {
+    const maxAbs = Math.max(...vals.map(v => Math.abs(v - center)));
+    bg = c => divergingBg((c[k] === Infinity ? center : c[k]) - center, maxAbs);
+  } else { // one-hue sequential: more blue = better
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    bg = c => `rgba(51,140,237,${(0.12 + 0.68 * (hi > lo ? (c[k] - lo) / (hi - lo) : 0.5)).toFixed(2)})`;
+  }
+  $('swOut').innerHTML = `<table class="sweep"><tr><th style="text-align:left">Target ↓ · Range →</th>${SW_OR.map(o => `<th>${o} min</th>`).join('')}</tr>
+    ${swData.map((row, i) => `<tr><td style="text-align:left;cursor:default">${SW_R[i] ? SW_R[i] + 'R' : 'None'}</td>${row.map(c => c ? `<td data-o="${c.o}" data-r="${c.r}" style="background:${bg(c)};${c.o === S.orMin && c.r === S.tgtR ? 'outline:2px solid #f3f5fb;' : ''}" title="${c.n} trades">${fmt(c)}</td>` : '<td>—</td>').join('')}</tr>`).join('')}
+  </table><p class="hint">${k === 'dd' ? 'Darker blue means a smaller drawdown.' : k === 'win' ? 'Darker blue means a higher win rate.' : 'Blue made money, red lost money; darker means further from break-even.'} White outline: your current settings.</p>`;
+}
+
+/* ---------- data ---------- */
+function renderData() {
+  const rows = Object.entries(DATASETS).map(([k, d]) => {
+    const days = loadDataset(k);
+    const live = d.live && N ? N.readFile(d.live) : '';
+    const liveDays = live ? new Set(live.split('\n').filter(l => /^\d{8},/.test(l)).map(l => l.slice(0, 8))).size : 0;
+    return `<div style="margin-bottom:12px"><b>${d.name}</b> ${days.length ? `<span class="sub">· ${days.length.toLocaleString()} days, ${fmtDate(days[0].d)} – ${fmtDate(days[days.length - 1].d)}</span>` : '<span class="warn">· no data yet</span>'}
+      <div class="sub">${d.src}</div>
+      ${d.live ? `<div class="hint">${liveDays ? `${liveDays} days were downloaded on this phone; the rest came with the app.` : 'All of it came with the app.'}</div>` : ''}</div>`;
+  });
+  $('dataInfo').innerHTML = rows.join('') + `<p class="hint">Bundled data last updated ${meta.updated ? new Date(meta.updated.replace('Z', ':00Z')).toLocaleString() : 'unknown'}. Yahoo only keeps 60 days of 5-minute futures bars, so the app's build adds each week's bars to its history; downloading here fills in the days since.</p>`;
+}
+
+const pending = {};
+window.onNative = (id, ok, body) => { const f = pending[id]; delete pending[id]; if (f) f(ok, body); };
+function get(url) { return new Promise(res => { const id = 'g' + Math.random().toString(36).slice(2); pending[id] = (ok, body) => res({ok, body}); N.get(id, url); }); }
+
+async function download() {
+  if (!N) return;
+  const btn = $('dl'), msg = $('dlMsg');
+  btn.disabled = true; msg.textContent = 'Downloading…';
+  let r;
+  for (const host of ['query1', 'query2']) {
+    r = await get(`https://${host}.finance.yahoo.com/v8/finance/chart/NQ%3DF?interval=5m&range=60d&includePrePost=true`);
+    if (r.ok) break;
+  }
+  try {
+    if (!r.ok) throw new Error(r.body);
+    const rows = yahooToCSV(r.body, Date.now());
+    const before = loadDataset('nq');
+    const had = new Set(before.map(d => d.d));
+    const old = N.readFile('nq_live.csv').split('\n').filter(l => /^\d{8},\d{4},/.test(l));
+    const all = new Map(old.map(l => [l.slice(0, 13), l.slice(14)]));
+    for (const [k, v] of rows) all.set(k, v);
+    const keys = [...all.keys()].sort();
+    const ok = N.writeFile('nq_live.csv', 'date,time,open,high,low,close,volume\n' + keys.map(k => k + ',' + all.get(k)).join('\n') + '\n');
+    if (!ok) throw new Error('could not save the file');
+    delete cache.nq;
+    const after = loadDataset('nq');
+    const added = after.filter(d => !had.has(d.d)).length;
+    msg.textContent = `Done: ${rows.size.toLocaleString()} bars received, ${added} new day${added === 1 ? '' : 's'} added. Data now runs to ${fmtDate(after[after.length - 1].d)}.`;
+    renderData();
+    if (S.ds === 'nq') run();
+  } catch (e) {
+    msg.innerHTML = `<span class="warn">Download failed: ${esc(e.message || e)}</span>. The data that came with the app still works.`;
+  }
+  btn.disabled = false;
+}
+
+/* ---------- tabs & boot ---------- */
+$('tabs').addEventListener('click', e => {
+  const t = e.target.dataset.t; if (!t) return;
+  for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.t === t);
+  for (const s of ['res', 'trades', 'sweep', 'data']) $('t-' + s).classList.toggle('hide', s !== t);
+  if (t === 'res' && last) { $('eqChart')._redraw && $('eqChart')._redraw(); $('ddChart')._redraw && $('ddChart')._redraw(); }
+  if (t === 'data') renderData();
+  window.scrollTo(0, 0);
+});
+$('trFilter').onchange = () => renderTrades(true);
+$('trMore').onclick = () => renderTrades(false);
+$('trList').addEventListener('click', e => { const el = e.target.closest('.trade'); if (el) openTrade(last.res.trades[+el.dataset.i]); });
+$('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') $('sheet').classList.remove('on'); });
+$('swRun').onclick = () => { $('swOut').innerHTML = '<p class="sub">Running…</p>'; setTimeout(runSweep, 30); };
+$('swMetric').onchange = renderSweep;
+$('swOut').addEventListener('click', e => {
+  const c = e.target.closest('td[data-o]'); if (!c) return;
+  S.orMin = +c.dataset.o; S.tgtR = +c.dataset.r; save(); fillForm(); run(); renderSweep();
+});
+$('dl').onclick = download;
+let rz = 0;
+window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => last && renderResults(), 150); });
+
+try { meta = JSON.parse(N ? N.asset('meta.json') || '{}' : '{}'); } catch (e) { meta = {}; }
+if (N) $('ver').textContent = 'v' + N.version();
+if (!Array.isArray(S.dows) || S.dows.length !== 7) S.dows = DEFAULTS.dows.slice();
+fillForm();
+bindForm();
+setTimeout(run, 30);
+</script>
+</body>
+</html>

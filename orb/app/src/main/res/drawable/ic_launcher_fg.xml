@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- opening range box -->
+    <path android:fillColor="#338B7BFF" android:strokeColor="#8B7BFF" android:strokeWidth="2"
+        android:pathData="M28,52 L58,52 L58,72 L28,72 Z"/>
+    <!-- candles inside the range -->
+    <path android:fillColor="#FF5F7E" android:pathData="M34,56 h5 v12 h-5 z"/>
+    <path android:fillColor="#2FE0A0" android:pathData="M45,58 h5 v9 h-5 z"/>
+    <!-- breakout candle -->
+    <path android:fillColor="#2FE0A0" android:pathData="M63,38 h7 v26 h-7 z"/>
+    <path android:strokeColor="#2FE0A0" android:strokeWidth="2" android:pathData="M66.5,32 V70"/>
+    <!-- arrow -->
+    <path android:strokeColor="#F3F5FB" android:strokeWidth="3.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M74,46 L82,34 M76,34 H82 V40"/>
+</vector>

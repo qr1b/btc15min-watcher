@@ -2,3 +2,4 @@ node_modules/
 *.jks
 *.keystore
 keystore*.txt
+__pycache__/
