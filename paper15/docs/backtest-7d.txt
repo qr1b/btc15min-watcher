@@ -1,0 +1,21 @@
+  .. Listing settled markets
+  .. Kalshi candles
+  .. Coinbase BTC candles
+  .. Building replay
+loaded 664 settled markets, 9960 minute bars (9960 with BTC) in 49s
+window 2026-12-07T19:45:00Z .. 2026-12-14T19:30:00Z
+results: Up 332, Down 332
+
+== 85-90% / <=4:00 / $40 cushion / $20 stop  ($50 per entry incl. fees, 1 entry/market, side = winning, $1,000 start)
+trades 127  wins 104  losses 23  win rate 81.9%
+net -$173.34  ROI -17.33%  max drawdown $266.70
+avg win +$6.36  avg loss -$36.29  best +$8.18  worst -$49.82
+avg entry 87.7c  break-even win rate 88.4%
+exits {SETTLED=108 (+$462.19), STOP_LOSS=19 (-$635.53)}  fees paid $67.13
+
+== 85-90% / <=4:00 / $40 cushion / no stop  ($50 per entry incl. fees, 1 entry/market, side = winning, $1,000 start)
+trades 127  wins 111  losses 16  win rate 87.4%
+net -$86.30  ROI -8.63%  max drawdown $245.43
+avg win +$6.37  avg loss -$49.61  best +$8.18  worst -$49.82
+avg entry 87.7c  break-even win rate 88.4%
+exits {SETTLED=127 (-$86.30)}  fees paid $53.71

@@ -1,0 +1,194 @@
+package app.paper15.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.paper15.core.CC_PER_DOLLAR
+import app.paper15.core.Fmt
+import app.paper15.core.SideMode
+import app.paper15.core.SizeMode
+import app.paper15.core.Units
+import app.paper15.ui.MainViewModel
+import app.paper15.ui.components.AppSwitch
+import app.paper15.ui.components.Hairline
+import app.paper15.ui.components.NavRow
+import app.paper15.ui.components.Note
+import app.paper15.ui.components.NumberField
+import app.paper15.ui.components.RuleRow
+import app.paper15.ui.components.ScreenTitle
+import app.paper15.ui.components.SectionLabel
+import app.paper15.ui.components.Segmented
+import app.paper15.ui.theme.P
+import app.paper15.ui.theme.Space
+
+fun isBatteryExempt(ctx: Context): Boolean =
+    ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+
+@android.annotation.SuppressLint("BatteryLife")
+fun requestBatteryExemption(ctx: Context) {
+    val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+    runCatching { ctx.startActivity(i) }.onFailure {
+        ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+}
+
+@Composable
+fun BatteryDialog(onAllow: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Keep the bot running") },
+        text = {
+            Text(
+                "Android pauses apps to save battery when the screen is off. That would freeze the bot mid-market: " +
+                    "it could miss its entry, a stop loss, or a settlement.\n\nOn the next screen, allow Paper 15 to " +
+                    "ignore battery optimization. It only polls two public price feeds every 1.5 seconds while the bot is on.",
+            )
+        },
+        confirmButton = { TextButton(onClick = onAllow) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Not now") } },
+    )
+}
+
+@Composable
+fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest: () -> Unit) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val live by vm.live.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+    val a = settings.auto
+    var batteryAsk by remember { mutableStateOf(false) }
+
+    if (batteryAsk) {
+        BatteryDialog(
+            onAllow = { batteryAsk = false; requestBatteryExemption(ctx) },
+            onDismiss = { batteryAsk = false },
+        )
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Space.m)) {
+        ScreenTitle("Auto")
+
+        // Master switch
+        Row(Modifier.fillMaxWidth().padding(vertical = Space.m), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Auto bot", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (settings.botEnabled) live.botStatus else "Off. Rules below are saved but not traded.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (settings.botEnabled) MaterialTheme.colorScheme.primary else P.palette.muted,
+                )
+            }
+            AppSwitch(settings.botEnabled) { on ->
+                if (on) {
+                    requestNotifications()
+                    if (!isBatteryExempt(ctx)) batteryAsk = true
+                }
+                vm.setBot(on)
+            }
+        }
+        live.lastBotAction?.let { Note("Last: $it") }
+        Hairline()
+
+        SectionLabel("Entry rules")
+        RuleRow("Odds range", "Buy only when the side's ask is in range", a.oddsEnabled, { v -> vm.updateAuto { it.copy(oddsEnabled = v) } }) {
+            if (a.oddsEnabled) Row(verticalAlignment = Alignment.CenterVertically) {
+                NumberField(a.oddsMin / 10.0, { v -> vm.updateAuto { it.copy(oddsMin = Units.pctToMilli(v)) } }, Modifier.weight(1f), suffix = "%", decimals = 1, max = 99.9)
+                Text("  to  ", color = P.palette.muted)
+                NumberField(a.oddsMax / 10.0, { v -> vm.updateAuto { it.copy(oddsMax = Units.pctToMilli(v)) } }, Modifier.weight(1f), suffix = "%", decimals = 1, max = 99.9)
+            }
+        }
+        RuleRow(
+            "Time left", "Buy only with at most ${Fmt.countdown(a.maxSecondsLeft.toLong())} remaining",
+            a.timeEnabled, { v -> vm.updateAuto { it.copy(timeEnabled = v) } },
+        ) {
+            if (a.timeEnabled) Row(verticalAlignment = Alignment.CenterVertically) {
+                NumberField((a.maxSecondsLeft / 60).toDouble(), { v -> vm.updateAuto { it.copy(maxSecondsLeft = v.toInt() * 60 + it.maxSecondsLeft % 60) } }, Modifier.weight(1f), suffix = " min", max = 15.0)
+                Spacer(Modifier.width(Space.s))
+                NumberField((a.maxSecondsLeft % 60).toDouble(), { v -> vm.updateAuto { it.copy(maxSecondsLeft = it.maxSecondsLeft / 60 * 60 + v.toInt()) } }, Modifier.weight(1f), suffix = " sec", max = 59.0)
+            }
+        }
+        RuleRow(
+            "Cushion", "Up needs BTC at least \$X above the price to beat; Down, \$X below",
+            a.cushionEnabled, { v -> vm.updateAuto { it.copy(cushionEnabled = v) } },
+        ) {
+            if (a.cushionEnabled) NumberField(a.cushionUsd, { v -> vm.updateAuto { it.copy(cushionUsd = v) } }, Modifier.fillMaxWidth(), prefix = "$", decimals = 2)
+        }
+
+        SectionLabel("Order")
+        Column(Modifier.padding(vertical = 12.dp)) {
+            Text("Size", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(Space.s))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Segmented(SizeMode.entries, a.sizeMode, { if (it == SizeMode.DOLLARS) "Dollars" else "Contracts" }, { m -> vm.updateAuto { it.copy(sizeMode = m) } }, Modifier.weight(1f))
+                Spacer(Modifier.width(Space.m))
+                if (a.sizeMode == SizeMode.DOLLARS) {
+                    NumberField(a.sizeDollarsCc / CC_PER_DOLLAR.toDouble(), { v -> vm.updateAuto { it.copy(sizeDollarsCc = Units.dollarsToCc(v)) } }, Modifier.weight(1f), prefix = "$", decimals = 2)
+                } else {
+                    NumberField(a.sizeContracts.toDouble(), { v -> vm.updateAuto { it.copy(sizeContracts = v.toInt()) } }, Modifier.weight(1f), suffix = " ct")
+                }
+            }
+            Note(if (a.sizeMode == SizeMode.DOLLARS) "Dollar size includes the taker fee." else "Fixed number of contracts per entry.")
+        }
+        Hairline()
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Max entries per market", style = MaterialTheme.typography.titleSmall)
+                Text("Auto buys allowed in one 15-minute market", style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
+            }
+            NumberField(a.maxEntriesPerMarket.toDouble(), { v -> vm.updateAuto { it.copy(maxEntriesPerMarket = v.toInt().coerceAtLeast(1)) } }, Modifier.width(88.dp), min = 1.0, max = 20.0)
+        }
+        Hairline()
+        Column(Modifier.padding(vertical = 12.dp)) {
+            Text("Side", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(Space.s))
+            Segmented(SideMode.entries, a.sideMode, { it.label }, { m -> vm.updateAuto { it.copy(sideMode = m) } }, Modifier.fillMaxWidth())
+            Note("Winning buys whichever side the market currently prices higher.")
+        }
+        Hairline()
+
+        SectionLabel("Exit rules")
+        RuleRow(
+            "Stop loss", "Sell at the bid when the loss, including the exit fee, reaches \$X",
+            a.stopLossEnabled, { v -> vm.updateAuto { it.copy(stopLossEnabled = v) } },
+        ) {
+            if (a.stopLossEnabled) NumberField(a.stopLossCc / CC_PER_DOLLAR.toDouble(), { v -> vm.updateAuto { it.copy(stopLossCc = Units.dollarsToCc(v)) } }, Modifier.fillMaxWidth(), prefix = "$", decimals = 2)
+        }
+        RuleRow(
+            "Take profit", "Sell at the bid when the gain, after the exit fee, reaches \$X",
+            a.takeProfitEnabled, { v -> vm.updateAuto { it.copy(takeProfitEnabled = v) } },
+        ) {
+            if (a.takeProfitEnabled) NumberField(a.takeProfitCc / CC_PER_DOLLAR.toDouble(), { v -> vm.updateAuto { it.copy(takeProfitCc = Units.dollarsToCc(v)) } }, Modifier.fillMaxWidth(), prefix = "$", decimals = 2)
+        }
+        Note("Exit rules manage the bot's own positions. Manual positions are yours to close.")
+
+        SectionLabel("Research")
+        NavRow("Backtest and optimize", "Replay these rules on settled markets", openBacktest)
+        Spacer(Modifier.height(Space.xl))
+    }
+}
+

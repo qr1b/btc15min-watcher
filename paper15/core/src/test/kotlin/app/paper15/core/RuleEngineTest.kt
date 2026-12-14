@@ -1,0 +1,107 @@
+package app.paper15.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RuleEngineTest {
+    private val fees = FeeModel()
+    private val engine = RuleEngine(fees)
+    private val allOff = AutoConfig(
+        oddsEnabled = false, timeEnabled = false, cushionEnabled = false,
+        stopLossEnabled = false, takeProfitEnabled = false,
+        sizeMode = SizeMode.CONTRACTS, sizeContracts = 10,
+    )
+    private val cash = 1_000 * CC_PER_DOLLAR
+
+    private fun snap(yesBid: Int, yesAsk: Int, secondsLeft: Long = 200, btc: Double? = 100_050.0, strike: Double = 100_000.0) =
+        MarketSnapshot("T", 1_000, 1_000 + secondsLeft, strike, Quote.fromYes(yesBid, yesAsk), btc)
+
+    private fun buy(d: EntryDecision) = d as? EntryDecision.Buy
+
+    @Test fun `all rules off buys the favourite at the ask`() {
+        val d = buy(engine.evaluateEntry(snap(860, 870), allOff, 0, cash))!!
+        assertEquals(Side.UP, d.side)
+        assertEquals(870, d.price)
+        assertEquals(10, d.contracts)
+        val dn = buy(engine.evaluateEntry(snap(120, 130), allOff, 0, cash))!!
+        assertEquals(Side.DOWN, dn.side)
+        assertEquals(880, dn.price) // no ask = 1 - yes bid
+    }
+
+    @Test fun `odds rule bounds the ask inclusive`() {
+        val c = allOff.copy(oddsEnabled = true, oddsMin = 850, oddsMax = 900)
+        assertTrue(engine.evaluateEntry(snap(830, 840), c, 0, cash) is EntryDecision.Wait)
+        assertTrue(engine.evaluateEntry(snap(840, 850), c, 0, cash) is EntryDecision.Buy)
+        assertTrue(engine.evaluateEntry(snap(890, 900), c, 0, cash) is EntryDecision.Buy)
+        assertTrue(engine.evaluateEntry(snap(900, 910), c, 0, cash) is EntryDecision.Wait)
+    }
+
+    @Test fun `time rule waits until time left is at most the limit`() {
+        val c = allOff.copy(timeEnabled = true, maxSecondsLeft = 240)
+        assertTrue(engine.evaluateEntry(snap(860, 870, secondsLeft = 241), c, 0, cash) is EntryDecision.Wait)
+        assertTrue(engine.evaluateEntry(snap(860, 870, secondsLeft = 240), c, 0, cash) is EntryDecision.Buy)
+        assertTrue(engine.evaluateEntry(snap(860, 870, secondsLeft = 0), c, 0, cash) is EntryDecision.Wait)
+    }
+
+    @Test fun `cushion rule needs BTC far enough past the strike on the bought side`() {
+        val c = allOff.copy(cushionEnabled = true, cushionUsd = 40.0)
+        assertTrue(engine.evaluateEntry(snap(860, 870, btc = 100_039.99), c, 0, cash) is EntryDecision.Wait)
+        assertTrue(engine.evaluateEntry(snap(860, 870, btc = 100_040.0), c, 0, cash) is EntryDecision.Buy)
+        // Down side: BTC must be <= strike - 40
+        assertTrue(engine.evaluateEntry(snap(120, 130, btc = 99_970.0), c, 0, cash) is EntryDecision.Wait)
+        assertTrue(engine.evaluateEntry(snap(120, 130, btc = 99_960.0), c, 0, cash) is EntryDecision.Buy)
+        assertTrue(engine.evaluateEntry(snap(860, 870, btc = null), c, 0, cash) is EntryDecision.Wait)
+    }
+
+    @Test fun `side modes and max entries`() {
+        val up = allOff.copy(sideMode = SideMode.UP_ONLY)
+        assertEquals(Side.UP, buy(engine.evaluateEntry(snap(120, 130), up, 0, cash))!!.side)
+        val down = allOff.copy(sideMode = SideMode.DOWN_ONLY)
+        assertEquals(Side.DOWN, buy(engine.evaluateEntry(snap(860, 870), down, 0, cash))!!.side)
+        assertTrue(engine.evaluateEntry(snap(860, 870), allOff.copy(maxEntriesPerMarket = 2), 2, cash) is EntryDecision.Wait)
+    }
+
+    @Test fun `dollar sizing includes the fee`() {
+        val c = allOff.copy(sizeMode = SizeMode.DOLLARS, sizeDollarsCc = 50 * CC_PER_DOLLAR)
+        val b = buy(engine.evaluateEntry(snap(860, 870), c, 0, cash))!!
+        // 57 @ 87c = 49.59 + fee 0.4513 = 50.0413 > 50 -> 56 contracts
+        assertEquals(56, b.contracts)
+        assertTrue(b.totalCost <= 50 * CC_PER_DOLLAR)
+        assertTrue(57L * 870 * CC_PER_MILLI + fees.buyFee(57, 870) > 50 * CC_PER_DOLLAR)
+        // capped by cash
+        assertEquals(0, engine.size(c, 870, 50))
+    }
+
+    @Test fun `stop loss triggers when loss after exit fee reaches the limit`() {
+        val c = allOff.copy(stopLossEnabled = true, stopLossCc = 20 * CC_PER_DOLLAR)
+        val cost = 100L * 870 * CC_PER_MILLI + fees.buyFee(100, 870) // $87.7917
+        val pos = OpenPosition(Side.UP, 100, cost)
+        // bid 68c: 68 - fee(100@68)=1.5232 -> 66.4768 - 87.7917 = -21.3149 -> sell
+        val d = engine.evaluateExit(pos, Quote.fromYes(680, 700), c)
+        assertTrue(d is ExitDecision.Sell && d.reason == ExitReason.STOP_LOSS && d.price == 680)
+        // bid 70c: 70 - 1.47 - 87.7917 = -19.2617 -> hold
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, Quote.fromYes(700, 710), c))
+        // rule off -> hold even on a big loss
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, Quote.fromYes(100, 110), allOff))
+        // no bid -> cannot sell
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, Quote.fromYes(null, 710), c))
+    }
+
+    @Test fun `stop loss on a Down position marks at the no bid`() {
+        val c = allOff.copy(stopLossEnabled = true, stopLossCc = 5 * CC_PER_DOLLAR)
+        val pos = OpenPosition(Side.DOWN, 50, 50L * 880 * CC_PER_MILLI + fees.buyFee(50, 880))
+        // yes ask 25c -> no bid 75c: 37.5 - fee - 44.37 < -5
+        val d = engine.evaluateExit(pos, Quote.fromYes(240, 250), c)
+        assertTrue(d is ExitDecision.Sell && d.price == 750)
+    }
+
+    @Test fun `take profit triggers at the gain`() {
+        val c = allOff.copy(takeProfitEnabled = true, takeProfitCc = 5 * CC_PER_DOLLAR)
+        val pos = OpenPosition(Side.UP, 100, 100L * 870 * CC_PER_MILLI + fees.buyFee(100, 870))
+        // bid 94c: 94 - 0.3948 - 87.7917 = 5.8135 -> sell
+        val d = engine.evaluateExit(pos, Quote.fromYes(940, 950), c)
+        assertTrue(d is ExitDecision.Sell && d.reason == ExitReason.TAKE_PROFIT)
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(pos, Quote.fromYes(920, 930), c))
+    }
+}

@@ -17,3 +17,8 @@ It includes TradingView-style charts, an AI chart analyst, and paper trading.
   - publishes `www/` to GitHub Pages (`.github/workflows/pages.yml`)
 
 The APK is signed with a key stored as repository secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`), never in the files.
+
+## Paper 15 (native Android)
+
+`paper15/` is a separate, from-scratch native app that paper trades Kalshi's Bitcoin 15-minute markets
+(Kotlin, Compose, Room, background bot, backtester). See [`paper15/README.md`](paper15/README.md).
