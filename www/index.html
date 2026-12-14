@@ -2855,7 +2855,7 @@ setInterval(renderAi, 15000); renderAi();
 let pt = store.get('paper', null);
 if (!pt || !Array.isArray(pt.trades)) pt = {start: 1000, trades: []};
 window.paperTrades = pt.trades;
-const save = () => { window.paperDirty = false; pt.trades = window.paperTrades; store.set('paper', pt); ptRender(); };
+const save = () => { window.paperDirty = false; pt.trades = window.paperTrades; store.set('paper', pt); ptRender(); try { pushAB(); } catch {} };
 window.paperSave = save;
 const money = v => (v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const signed = v => (v >= 0 ? '+' : '−') + '$' + Math.abs(v).toFixed(2);
@@ -2950,19 +2950,28 @@ let abCfgKey = '', abStat = null, abPulling = false;
 function pushAB(){
   const k = NAB(); if (!k) return; const r = abRule();
   const cfg = {on: r.on, side: r.side, pct: r.pct, max: r.max, min: r.min, lo: r.lo, gap: r.gap, basis: Math.round(basisVal()), ptb: ptb ? +ptb.v.toFixed(2) : 0, ptbOff: ptb && ptb.src === 'official' ? 1 : 0, ptbW: cur || 0, stake: stakeOf(), balance: +balance().toFixed(2), fee: useFees ? FEE_RATE : 0,
-    tp: tpSet(), sl: slSet(), slUsd: slUsdSet(), txt: abTxt(r)};
+    tp: tpSet(), sl: slSet(), slUsd: slUsdSet(), txt: abTxt(r), asOn: asOn(),
+    // open positions this window: the native checker runs auto-sell on them, screen off or not
+    pos: asOn() ? window.paperTrades.filter(t => t.w === cur && !t.res && !t.closed && !t.selling).map(t => ({id: t.id, w: t.w, side: t.side, sh: +t.sh.toFixed(6), stake: +t.stake.toFixed(4), tp: t.tp || 0, sl: t.sl || 0, slUsd: t.slUsd || 0})) : []};
   const key = JSON.stringify(cfg); if (key === abCfgKey) return; abCfgKey = key;
   k.config(cfg).catch(() => { abCfgKey = ''; });
 }
 async function pullAB(){
   const k = NAB(); if (!k || abPulling) return; abPulling = true;
   try {
-    const got = JSON.parse((await k.take()).trades || '[]'); let n = 0;
+    const tk = await k.take(), got = JSON.parse(tk.trades || '[]'); let n = 0;
     for (const t of got) {
       if (window.paperTrades.some(x => x.id === t.id)) continue;
       window.paperTrades.push(t); n++;
       if (t.w > abDone) { abDone = t.w; store.set('abDone', abDone); }
       if (!document.hidden) flashMsg(`Auto-buy filled: ${t.side} ${money(t.stake)} at ${cents(t.ask)} · pays ${money(t.sh)} if ${t.side} wins.`);
+    }
+    // sales the native auto-sell made (it keeps running with the screen off)
+    for (const x of JSON.parse(tk.sales || '[]')) {
+      const t = window.paperTrades.find(y => y.id === x.id);
+      if (!t || t.res || t.closed) continue; // already sold or settled here
+      t.closed = true; t.out = x.out; t.closeAt = x.closeAt; t.why = x.why || null; t.selling = false; n++;
+      if (!document.hidden) flashMsg(`${x.why ? x.why + ': p' : 'P'}aper sold ${t.side} for ${money(x.out)} (${signed(x.out - t.stake)}).`);
     }
     if (n) save();
     abStat = await k.status();
@@ -2970,7 +2979,7 @@ async function pullAB(){
   } catch {} finally { abPulling = false; }
 }
 setInterval(pullAB, 2000); setTimeout(pullAB, 800);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) pullAB(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pullAB(); else pushAB(); });
 function runAuto(){
   pushAB(); if (NAB()) return;
   const r = abRule(); if (!r.on || !cur || abDone === cur || !last || last.delayed) return;
@@ -3004,7 +3013,8 @@ function runOrders(){
       announce(`Limit price reached: buying ${o.side} at ${cents(ask)} or less`, '', o.side === 'Down');
     }
   }
-  if (asOn()) for (const t of window.paperTrades) {
+  // in the Android app the native checker runs auto-sell (so it works with the screen off)
+  if (asOn() && !NAB()) for (const t of window.paperTrades) {
     const tp = t.tp || tpSet(), sl = t.sl || slSet(), cap = t.slUsd || slUsdSet();
     if (t.w !== cur || t.res || t.closed || !(tp || sl || cap) || !last || last.delayed) continue;
     const bid = t.side === 'Up' ? last.bUp : last.bDn; if (!(bid > 0)) continue;

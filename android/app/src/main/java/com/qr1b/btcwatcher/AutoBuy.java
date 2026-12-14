@@ -63,7 +63,9 @@ public final class AutoBuy {
         try { return new JSONObject(prefs(c).getString("cfg", "{}")); } catch (Exception e) { return new JSONObject(); }
     }
 
-    static boolean armed(Context c) { return cfg(c).optBoolean("on", false); }
+    static boolean armed(Context c) { JSONObject k = cfg(c); return k.optBoolean("on", false) || exitPositions(c, k, curW()).size() > 0; }
+
+    private static long curW() { long now = System.currentTimeMillis(); return now / WINDOW_MS * WINDOW_MS / 1000; }
 
     /** Start or stop the background service to match the saved rule. */
     static void sync(Context c) {
@@ -123,9 +125,18 @@ public final class AutoBuy {
 
     private static long step(Context app) throws Exception {
         JSONObject c = cfg(app);
-        if (!c.optBoolean("on", false)) { closeFeed(); return 5000; }
         long now = System.currentTimeMillis(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
         double left = (start + WINDOW_MS - now) / 1000.0;
+        int nSell = exitPositions(app, c, w).size();
+        boolean on = c.optBoolean("on", false);
+        if (!on && nSell == 0) { closeFeed(); WatchService.stop(app); return 5000; } // nothing left to do
+        if (!on || (nSell > 0 && !inBuyRange(app, c, w, left))) {
+            // only auto-sell to do right now: watch the book for the whole window
+            if (nSell > 0) {
+                if (now - noteAt > 20000) { noteAt = now; WatchService.show("Paper auto-sell watching", nSell + (nSell == 1 ? " position" : " positions") + " · " + mmss(left) + " left"); }
+                return watchBook(app, w, start, now);
+            }
+        }
         int hi = c.optInt("min", 3), lo = Math.max(0, Math.min(c.optInt("lo", 0), hi - 1));
         double from = hi * 60.0, to = Math.max(3, lo * 60.0);
         boolean done = prefs(app).getLong("done", 0) == w;
@@ -163,6 +174,132 @@ public final class AutoBuy {
             return 1000;
         }
         return 1000;
+    }
+
+    /** True from 20 s before the auto-buy time range until it ends (or the rule has bought this window). */
+    private static boolean inBuyRange(Context app, JSONObject c, long w, double left) {
+        int hi = c.optInt("min", 3), lo = Math.max(0, Math.min(c.optInt("lo", 0), hi - 1));
+        return prefs(app).getLong("done", 0) != w && left >= Math.max(3, lo * 60.0) && left <= hi * 60.0 + 20;
+    }
+
+    /** Keep the window's book live (feed, or polling when the feed is quiet) so auto-sell can act. */
+    private static long watchBook(Context app, long w, long start, long now) throws Exception {
+        if (tokW != w || upTok == null) { loadTokens(w); log(app, "window " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(start)) + ": watching for auto-sell"); }
+        if (ws == null || (!ws.open && now - openedAt > 8000)) { openedAt = now; openFeed(app); }
+        if (now - feedAt > 4000) {
+            pollBooks();
+            if (!"polled".equals(src)) { src = "polled"; log(app, "live feed quiet, polling the order book"); }
+            evaluate(app);
+        }
+        return 1000;
+    }
+
+    // ---------- auto-sell: profit target, stop and max loss on this window's open positions ----------
+    private static final java.util.Set<String> sellingIds = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    /** Open positions in window w that have an exit set: the page's (cfg "pos") plus fills made here. */
+    static List<JSONObject> exitPositions(Context c, JSONObject k, long w) {
+        List<JSONObject> out = new ArrayList<>();
+        if (!k.optBoolean("asOn", false)) return out;
+        java.util.Set<String> seen = new java.util.HashSet<>(), sold = soldIds(c);
+        JSONArray[] lists = {k.optJSONArray("pos"), null};
+        try { lists[1] = new JSONArray(prefs(c).getString("own", "[]")); } catch (Exception e) { }
+        for (JSONArray a : lists) if (a != null) for (int i = 0; i < a.length(); i++) {
+            JSONObject p = a.optJSONObject(i);
+            if (p == null || p.optLong("w") != w || !seen.add(p.optString("id")) || sold.contains(p.optString("id"))) continue;
+            double tp = p.optDouble("tp", 0) > 0 ? p.optDouble("tp") : k.optDouble("tp", 0);
+            double sl = p.optDouble("sl", 0) > 0 ? p.optDouble("sl") : k.optDouble("sl", 0);
+            double cap = p.optDouble("slUsd", 0) > 0 ? p.optDouble("slUsd") : k.optDouble("slUsd", 0);
+            if (!(tp > 0 || sl > 0 || cap > 0) || !(p.optDouble("sh", 0) > 0)) continue;
+            try { JSONObject q = new JSONObject(p.toString()); q.put("tp", tp); q.put("sl", sl); q.put("slUsd", cap); out.add(q); } catch (Exception e) { }
+        }
+        return out;
+    }
+
+    private static java.util.Set<String> soldIds(Context c) {
+        java.util.Set<String> s = new java.util.HashSet<>();
+        try { JSONArray a = new JSONArray(prefs(c).getString("soldIds", "[]")); for (int i = 0; i < a.length(); i++) s.add(a.getJSONObject(i).optString("id")); }
+        catch (Exception e) { }
+        return s;
+    }
+
+    /** What selling sh shares into the current bids would bring, after the fee; -1 when there are no bids. */
+    private static synchronized double walkSell(String tok, double sh, double fee) {
+        TreeMap<Double, Double> b = bids.get(tok);
+        if (b == null || b.isEmpty()) return -1;
+        double left = sh, v = 0;
+        for (Map.Entry<Double, Double> e : b.descendingMap().entrySet()) {
+            double px = e.getKey(), q = Math.min(left, e.getValue());
+            v += q * (px - fee * px * (1 - px)); left -= q;
+            if (left <= 1e-9) break;
+        }
+        return v; // shares beyond the visible bids are valued at nothing, as on the page
+    }
+
+    private static synchronized double bestBid(String tok) {
+        TreeMap<Double, Double> b = bids.get(tok);
+        return b == null || b.isEmpty() ? -1 : b.lastKey();
+    }
+
+    private static void checkExits(Context app, JSONObject c) {
+        long now = System.currentTimeMillis(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
+        if (w != tokW || upTok == null || start + WINDOW_MS - now < 2000) return;
+        double fee = c.optDouble("fee", 0.07);
+        for (JSONObject p : exitPositions(app, c, w)) {
+            String id = p.optString("id");
+            if (sellingIds.contains(id)) continue;
+            String tok = "Up".equals(p.optString("side")) ? upTok : dnTok;
+            double bid = bestBid(tok), sh = p.optDouble("sh"), stake = p.optDouble("stake", 0);
+            if (!(bid > 0)) continue;
+            double tp = p.optDouble("tp", 0), sl = p.optDouble("sl", 0), cap = p.optDouble("slUsd", 0);
+            String why = null;
+            if (tp > 0 && bid >= tp) why = "Profit target hit";
+            else if (sl > 0 && bid <= sl) why = "Stop hit";
+            else if (cap > 0) { double v = walkSell(tok, sh, fee); if (v >= 0 && stake - v >= cap - 1e-9) why = String.format(Locale.US, "Max loss hit (down $%.2f)", stake - v); }
+            if (why == null) continue;
+            sellingIds.add(id);
+            final String fwhy = why;
+            new Thread(() -> {
+                try { sellNow(app, p, tok, fee, fwhy, w); }
+                catch (Exception e) { log(app, "auto-sell failed: " + e.getMessage()); }
+                finally { sellingIds.remove(id); }
+            }, "autobuy-sell").start();
+        }
+    }
+
+    private static void sellNow(Context app, JSONObject p, String tok, double fee, String why, long w) throws Exception {
+        Thread.sleep(1000 + (long) (Math.random() * 1000)); // a real order takes a moment to land
+        if (curW() != w) { log(app, "auto-sell missed: the window closed first"); return; }
+        boolean still = false; // not sold or closed on the page meanwhile
+        for (JSONObject x : exitPositions(app, cfg(app), w)) if (x.optString("id").equals(p.optString("id"))) still = true;
+        if (!still) return;
+        if (System.currentTimeMillis() - feedAt > 3000) pollBooks();
+        double v = walkSell(tok, p.optDouble("sh"), fee);
+        if (v < 0) { log(app, "auto-sell missed: no bids, will try again"); return; }
+        double stake = p.optDouble("stake", 0);
+        JSONObject sale = new JSONObject();
+        sale.put("id", p.optString("id")); sale.put("w", w); sale.put("out", v);
+        sale.put("closeAt", System.currentTimeMillis() / 1000.0); sale.put("why", why);
+        SharedPreferences sp = prefs(app);
+        synchronized (AutoBuy.class) {
+            JSONArray sales = new JSONArray(sp.getString("sales", "[]")); sales.put(sale);
+            JSONArray ids = new JSONArray(), old = new JSONArray(sp.getString("soldIds", "[]"));
+            for (int i = 0; i < old.length(); i++) if (old.getJSONObject(i).optLong("w") >= w - 3600) ids.put(old.get(i));
+            ids.put(new JSONObject().put("id", p.optString("id")).put("w", w));
+            sp.edit().putString("sales", sales.toString()).putString("soldIds", ids.toString()).apply();
+        }
+        double pnl = v - stake;
+        String body = String.format(Locale.US, "Paper sold %s for $%.2f (%s$%.2f)", p.optString("side"), v, pnl >= 0 ? "+" : "−", Math.abs(pnl));
+        log(app, why + ": " + body);
+        notify(app, why, body);
+    }
+
+    /** Sales made here since the last call (JSON array text), cleared on read. */
+    static synchronized String takeSales(Context c) {
+        SharedPreferences p = prefs(c);
+        String s = p.getString("sales", "[]");
+        p.edit().putString("sales", "[]").apply();
+        return s;
     }
 
     // ---------- live feed ----------
@@ -264,9 +401,10 @@ public final class AutoBuy {
 
     // ---------- the rule, checked on every live update ----------
     private static void evaluate(Context app) {
-        if (buying || upTok == null) return;
+        if (upTok == null) return;
         JSONObject c = cfg(app);
-        if (!c.optBoolean("on", false)) return;
+        checkExits(app, c);
+        if (buying || !c.optBoolean("on", false)) return;
         long now = System.currentTimeMillis(), start = now / WINDOW_MS * WINDOW_MS, w = start / 1000;
         if (start / 1000 != tokW) return;
         double left = (start + WINDOW_MS - now) / 1000.0;
@@ -350,7 +488,11 @@ public final class AutoBuy {
         synchronized (AutoBuy.class) {
             JSONArray pend = new JSONArray(p.getString("pending", "[]"));
             pend.put(t);
-            p.edit().putString("pending", pend.toString()).apply();
+            JSONArray own = new JSONArray(), old = new JSONArray(p.getString("own", "[]"));
+            for (int i = 0; i < old.length(); i++) if (old.getJSONObject(i).optLong("w") >= w) own.put(old.get(i));
+            own.put(new JSONObject().put("id", t.get("id")).put("w", w).put("side", side).put("sh", sh).put("stake", spent)
+                .put("tp", t.opt("tp")).put("sl", t.opt("sl")).put("slUsd", t.opt("slUsd")));
+            p.edit().putString("pending", pend.toString()).putString("own", own.toString()).apply();
         }
         String body = String.format(Locale.US, "Paper bought $%.2f at %.1f¢ with %s left · pays $%.2f if %s wins", spent, px * 100, mmss(leftNow), sh, side);
         log(app, "bought: " + body);

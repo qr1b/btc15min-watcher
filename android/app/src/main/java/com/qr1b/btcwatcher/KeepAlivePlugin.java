@@ -48,6 +48,7 @@ public class KeepAlivePlugin extends Plugin {
     public void take(PluginCall call) {
         JSObject r = new JSObject();
         r.put("trades", AutoBuy.take(getContext()));
+        r.put("sales", AutoBuy.takeSales(getContext()));
         call.resolve(r);
     }
 
