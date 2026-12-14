@@ -6,3 +6,4 @@ build/
 app/build/
 .gradle/
 local.properties
+__pycache__/
