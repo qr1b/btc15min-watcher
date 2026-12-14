@@ -293,7 +293,7 @@ canvas { display: block; width: 100%; }
 .log { background: rgba(0,0,0,.32); border: 1px solid rgba(255,255,255,.05); box-shadow: inset 0 1px 4px rgba(0,0,0,.4); border-radius: 14px; font: 12px/1.6 var(--mono); padding: 12px 14px; height: 240px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; color: #c9d0d8; scrollbar-width: thin; }
 
 /* ---------- setup ---------- */
-.step { display: grid; grid-template-columns: 36px 1fr; gap: 16px; }
+.step { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 16px; }
 .step-num { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 650; font-size: 14px; color: var(--text-secondary);
   background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.04)); border: 1px solid var(--edge); box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
 .step.done .step-num { color: #fff; font-size: 0; border-color: rgba(120,230,140,.5); background: linear-gradient(180deg, #3fd35c, #0a9a22); box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 4px 14px rgba(10,172,35,.4); }
@@ -326,7 +326,7 @@ canvas { display: block; width: 100%; }
 
 @media (max-width: 1180px) {
   .summary { grid-template-columns: 1fr; } .hero { border-right: 0; border-bottom: 1px solid var(--border); }
-  .paper-grid { grid-template-columns: 1fr; }
+  .paper-grid { grid-template-columns: minmax(0, 1fr); }
   .breakdown { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 860px) {
@@ -360,7 +360,10 @@ canvas { display: block; width: 100%; }
   .layout { padding: 8px; gap: 8px; } aside { padding: 18px 16px 20px; }
   .page-head h1 { font-size: 24px; } .page-head p { font-size: 13px; }
   .card { padding: 16px; } .toolbar { gap: 12px; } .toolbar .btn.lg { width: 100%; }
-  .daterange .inp input { width: 132px; }
+  .daterange { display: flex; width: 100%; } .daterange .inp { flex: 1; min-width: 0; } .daterange .inp input { width: 100%; min-width: 0; }
+  .toolbar .lbl { min-width: 0; max-width: 100%; } .toolbar .lbl:has(.daterange) { flex-basis: 100%; }
+  .step { grid-template-columns: 28px minmax(0, 1fr); gap: 12px; } .step-num { width: 28px; height: 28px; font-size: 13px; }
+  html, body { overflow-x: hidden; }
   .breakdown { grid-template-columns: 1fr; }
   .stats .stat .v { font-size: 20px; }
   .control .opts { width: 100%; } .control #pp_toggle { width: 100%; }

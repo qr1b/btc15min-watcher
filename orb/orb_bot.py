@@ -530,18 +530,110 @@ def session_hilo(bars, session_open="09:30", close="16:00"):
 # Backtest
 # --------------------------------------------------------------------------
 
+_COLS = {   # accepted column names, compared after lower-casing and trimming
+    "ts": ("timestamp", "time", "datetime", "date time", "date_time", "t", "gmt time", "local time",
+           "timestamp (utc)", "time (utc)", "date"),
+    "open": ("open", "o", "open price"),
+    "high": ("high", "h", "high price"),
+    "low": ("low", "l", "low price"),
+    "close": ("close", "c", "close price", "close/last", "last", "price"),
+    "volume": ("volume", "v", "vol", "vol."),
+}
+_TS_FORMATS = ("%m/%d/%Y %H:%M", "%m/%d/%Y %H:%M:%S", "%m/%d/%Y %I:%M %p", "%m/%d/%Y %I:%M:%S %p",
+               "%Y/%m/%d %H:%M", "%Y/%m/%d %H:%M:%S", "%Y.%m.%d %H:%M", "%Y.%m.%d %H:%M:%S",
+               "%d.%m.%Y %H:%M:%S.%f", "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%Y%m%d %H:%M:%S", "%Y%m%d %H%M%S")
+
+
+def _parse_any_ts(s: str) -> datetime:
+    """ISO times, Unix seconds/milliseconds (UTC), or common spreadsheet formats (New York time)."""
+    s = s.strip().strip('"')
+    if s.replace(".", "", 1).isdigit() and len(s) >= 9:
+        v = float(s)
+        return datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc).astimezone(ET)
+    try:
+        return parse_ts(s)
+    except ValueError:
+        pass
+    for fmt in _TS_FORMATS:
+        try:
+            return datetime.strptime(s, fmt).replace(tzinfo=ET)
+        except ValueError:
+            continue
+    raise ValueError(f"unrecognised time '{s}'")
+
+
+def _num(s):
+    return float(str(s).strip().replace("$", "").replace(",", ""))
+
+
 def load_csv(path: str):
-    bars = []
-    with open(path, newline="") as f:
-        for row in csv.DictReader(f):
-            row = {k.strip().lower(): v for k, v in row.items() if k}
-            ts = row.get("timestamp") or row.get("time") or row.get("datetime") or row.get("t")
-            if not ts:
-                continue
-            bars.append(Bar(parse_ts(ts), float(row["open"]), float(row["high"]),
-                            float(row["low"]), float(row["close"]),
-                            float(row.get("volume") or 0)))
+    """1-minute bars from a CSV. Accepts most exports: comma/semicolon/tab separated, any letter
+    case, a byte-order mark, separate date and time columns, Unix timestamps, $ signs.
+    Raises ValueError saying what's wrong if it can't find bars."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = raw.decode("utf-16")
+    else:
+        text = raw.decode("utf-8-sig", errors="replace")
+    text = text.lstrip("\ufeff")
+    first = text[:4096]
+    try:
+        delim = csv.Sniffer().sniff(first.split("\n", 1)[0], delimiters=",;\t|").delimiter
+    except csv.Error:
+        delim = ","
+    reader = csv.reader(text.splitlines(), delimiter=delim)
+    header = next(reader, None)
+    if not header:
+        raise ValueError("the file is empty")
+    names = [h.strip().strip('"').strip("\ufeff").lower() for h in header]
+    col = {}
+    for key, aliases in _COLS.items():
+        for a in aliases:
+            if a in names:
+                col[key] = names.index(a)
+                break
+    # separate "date" and "time" columns -> combine them
+    split_dt = "date" in names and "time" in names
+    if split_dt:
+        col["ts"] = None
+    missing = [k for k in ("ts", "open", "high", "low", "close") if k not in col]
+    if missing:
+        nice = {"ts": "timestamp"}
+        raise ValueError("couldn't find the " + ", ".join(nice.get(m, m) for m in missing) + " column"
+                         + ("s" if len(missing) > 1 else "") + ". The file's columns are: "
+                         + (", ".join(h.strip() for h in header[:12]) or "(none)"))
+    bars, bad, example = [], 0, None
+    for row in reader:
+        if not row or not any(c.strip() for c in row):
+            continue
+        try:
+            ts = (row[names.index("date")].strip() + " " + row[names.index("time")].strip()) if split_dt else row[col["ts"]]
+            vol = col.get("volume")
+            bars.append(Bar(_parse_any_ts(ts), _num(row[col["open"]]), _num(row[col["high"]]),
+                            _num(row[col["low"]]), _num(row[col["close"]]),
+                            _num(row[vol]) if vol is not None and vol < len(row) and row[vol].strip() else 0.0))
+        except (ValueError, IndexError) as e:
+            bad += 1
+            example = example or str(e)
+    if not bars:
+        raise ValueError("no rows could be read" + (f" (first problem: {example})" if example else ""))
+    if bad > max(5, len(bars) // 100):
+        raise ValueError(f"{bad} rows couldn't be read (first problem: {example})")
     bars.sort(key=lambda b: b.t)
+    # The strategies need 1-minute bars: refuse daily / 5-minute data with a clear reason.
+    gaps = {}
+    for a, b in zip(bars, bars[1:]):
+        if a.t.date() == b.t.date():
+            m = round((b.t - a.t).total_seconds() / 60)
+            gaps[m] = gaps.get(m, 0) + 1
+    if not gaps and len(bars) > 1:
+        raise ValueError("this looks like daily data. The strategies need 1-minute bars "
+                         "(use Download, or export 1-minute data)")
+    if gaps:
+        common = max(gaps, key=gaps.get)
+        if common != 1:
+            raise ValueError(f"these bars are {common} minutes apart. The strategies need 1-minute bars")
     return bars
 
 

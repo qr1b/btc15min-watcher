@@ -267,12 +267,11 @@ def save_upload(name, raw):
         f.write(raw)
     try:
         bars = ob.load_csv(tmp)
-        if not bars:
-            raise ValueError("no rows")
     except Exception as e:
         os.remove(tmp)
-        raise ValueError(f"Couldn't read that CSV ({e}). It needs a header with "
-                         "timestamp,open,high,low,close[,volume].")
+        msg = str(e)
+        raise ValueError(f"Couldn't use that file: {msg[:1].lower() + msg[1:]}. It needs 1-minute bars with "
+                         "columns for time, open, high, low and close (volume optional).")
     os.replace(tmp, path)
     STATE.bars_for(name)
     return {"ok": True, "file": name, "bars": len(bars)}
