@@ -1,6 +1,6 @@
 # ORB Strategy Lab
 
-A desktop app for the 15-minute Opening Range Breakout strategy: backtest it on 1-minute data, compare settings, and paper trade it on an Alpaca **paper** account (fake money). It never connects to a live-money account.
+A desktop app for two intraday strategies, the 15-minute Opening Range Breakout and a TJR-style liquidity sweep: backtest them on 1-minute data, compare settings, and paper trade them on an Alpaca **paper** account (fake money). It never connects to a live-money account.
 
 ## Start it
 
@@ -12,17 +12,31 @@ You need Python 3.9 or newer ([python.org](https://www.python.org/downloads/)). 
 
 The app opens in your browser at `http://127.0.0.1:8765`. It only runs on your own computer. Keep the black window open while you use it; close it to quit.
 
+## Strategies
+
+Pick one at the top of the rules panel. Results, Compare and Paper trade all use the one picked.
+
+- **Opening range:** wait for the first 15 minutes after the open. Enter when a 5-minute candle closes above the high (long) or below the low (short). The stop goes on the other side of the range; the target is a multiple of the risk.
+- **TJR sweep:** our reading of TJR's published model (sweep, then break of structure, then fair value gap entry), adapted to US stocks:
+  1. *Liquidity:* the previous day's high/low and today's premarket (4:00 to 9:30 ET) high/low.
+  2. *Sweep:* after the open, a candle (5 minutes by default) trades through one of those levels.
+  3. *Break of structure:* within 6 candles, a candle closes past the swing the sweep started from (the lowest low or highest high of the 5 candles before it), in the opposite direction.
+  4. *Entry:* a limit order in the fair value gap that move left (a gap between candle 1 and candle 3), at its middle or its near edge. It is cancelled if it doesn't fill within 6 candles, if price reaches the target first, or at the last entry time.
+  5. *Exits:* the stop goes just past the sweep's high or low; the target is a multiple of the risk.
+
+  TJR trades forex and futures by feel, so no rule set matches him exactly. Every step above is a setting you can change. Downloaded data includes premarket bars; an uploaded CSV without them can only use the previous day's levels.
+
 ## Use it
 
 1. **Setup & data:** paste your Alpaca paper API keys (make them on the Paper Trading dashboard at alpaca.markets), then download 1-minute bars (for example SPY for the last year) or upload your own CSV.
-2. **Backtest:** set the rules in the left panel and press Run. You get the totals, an equity curve, and every trade. Click a trade to see that day's chart with the range, entry, stop, target and exit.
-3. **Compare settings:** test many combinations at once (target R, stop type, confirm candle, range length, cutoff). Click a row to load those settings. Check winners on a date range you didn't tune on.
-4. **Paper trading:** start in *Signals only* to watch what it would do, then switch to *Place paper orders*. It must be running during market hours (9:30 to 3:55 ET) to trade. Bracket orders carry the stop and target; it closes everything at the flat-by time (or 5 minutes before an early close).
+2. **Backtest:** set the rules in the left panel and press Run. You get the totals, an equity curve, and every trade. Click a trade to see that day's chart: the range (or the liquidity levels, sweep and gap for TJR), entry, stop, target and exit.
+3. **Compare settings:** test many combinations at once (for example target, range length or candle size, entry point, cutoff). Click a row to load those settings. Check winners on a date range you didn't tune on.
+4. **Paper trading:** start in *Signals only* to watch what it would do, then switch to *Place paper orders*. It must be running during market hours (9:30 to 3:55 ET) to trade. Bracket orders carry the stop and target (TJR uses limit entries that it cancels if they go stale); it closes everything at the flat-by time (or 5 minutes before an early close).
 
 ## Files
 
 - `orb_app.py`: the app (a small local web server).
 - `app.html`: the app's screen.
-- `orb_bot.py`: the strategy engine. Also works on its own from the command line (`python orb_bot.py --help`).
+- `orb_bot.py`: the strategy engine. It also works from the command line, e.g. `python orb_bot.py backtest --strategy tjr --data data/your.csv` (see `--help`).
 - `data/`: your downloaded data and the paper-trading log (not uploaded to GitHub).
 - `orb_keys.json`: your saved keys, if you chose "Remember" (not uploaded to GitHub).

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-orb_bot.py - 15-minute Opening Range Breakout (ORB) bot: the strategy engine.
+orb_bot.py - strategy engine for the ORB Strategy Lab: the 15-minute Opening Range
+Breakout (ORB) and a TJR-style liquidity sweep / break of structure / fair value gap model.
 
 The easiest way to use it is the app:  python orb_app.py  (opens in your browser).
 This file also works on its own from the command line, in three modes:
@@ -10,7 +11,7 @@ This file also works on its own from the command line, in three modes:
   paper     Trade the rules live on an Alpaca PAPER account (fake money).
             The live-money endpoint is deliberately not supported.
 
-Strategy (defaults, all adjustable):
+Strategy "orb" (default; all adjustable):
   * Opening range = high/low of the first 15 minutes after 9:30 AM ET.
   * Signal = a 5-minute candle (aligned to 9:45) CLOSES above the range high
     (long) or below the range low (short). Wicks through the range don't count.
@@ -19,6 +20,14 @@ Strategy (defaults, all adjustable):
   * Target = entry +/- reward_risk x risk (default 2R).
   * No new entries after 11:30 AM ET, max 1 trade per day, flat by 3:55 PM ET
     (or 5 minutes before an early close).
+
+Strategy "tjr" (--strategy tjr), an interpretation of TJR's published model:
+  * Liquidity = previous day's high/low and the premarket (4:00-9:30) high/low.
+  * Sweep: a 5-minute candle trades through one of them.
+  * Break of structure: within 6 candles, a candle closes past the swing the
+    sweep came from (lowest low / highest high of the 5 candles before it).
+  * Entry: limit order in the fair value gap that move left (its middle by
+    default), waiting 6 candles. Stop beyond the sweep's extreme; target 2R.
 
 Setup:
   1. Make a free account at https://alpaca.markets and open the Paper Trading
@@ -110,22 +119,43 @@ DATA_URL = "https://data.alpaca.markets"
 # Config and data types
 # --------------------------------------------------------------------------
 
+# --------------------------------------------------------------------------
+# Config and data types
+# --------------------------------------------------------------------------
+
+STRATEGIES = {
+    "orb": "Opening range breakout",
+    "tjr": "TJR-style sweep, break of structure, fair value gap",
+}
+
+
 @dataclass
 class Config:
+    strategy: str = "orb"           # "orb" or "tjr"
     symbol: str = "SPY"
     session_open: str = "09:30"
-    range_minutes: int = 15
-    confirm_minutes: int = 5
     entry_cutoff: str = "11:30"
     flatten_time: str = "15:55"
-    stop_mode: str = "range"        # "range" = opposite side, "mid" = midpoint
     reward_risk: float = 2.0
     max_trades_per_day: int = 1
-    max_range_pct: float = 0.0      # skip day if range is wider than this % of price (0 = off)
-    min_range_pct: float = 0.0      # skip day if range is narrower than this % (0 = off)
     long_only: bool = False
     qty: int = 1                    # shares per trade
     slippage: float = 0.0           # backtest only: $ per share lost on entry AND on exit
+    # --- opening range breakout ---
+    range_minutes: int = 15
+    confirm_minutes: int = 5
+    stop_mode: str = "range"        # "range" = opposite side, "mid" = midpoint
+    max_range_pct: float = 0.0      # skip day if range is wider than this % of price (0 = off)
+    min_range_pct: float = 0.0      # skip day if range is narrower than this % (0 = off)
+    # --- TJR-style sweep + break of structure + fair value gap ---
+    tjr_tf: int = 5                 # candle size (minutes) for sweeps, structure and gaps
+    tjr_use_pd: bool = True         # previous day's high/low are liquidity
+    tjr_use_pm: bool = True         # premarket (4:00-9:30) high/low are liquidity
+    tjr_swing: int = 5              # candles before the sweep that set the structure level
+    tjr_bos_within: int = 6         # candles after the sweep allowed for the break of structure
+    tjr_entry: str = "mid"          # "edge" of the gap or its "mid"dle (50%)
+    tjr_expiry: int = 6             # candles the limit order waits to fill
+    tjr_stop_buffer: float = 0.0    # $ beyond the sweep's extreme for the stop
 
     @classmethod
     def from_dict(cls, d):
@@ -151,6 +181,8 @@ class Config:
         return cfg
 
     def validate(self):
+        if self.strategy not in STRATEGIES:
+            raise ValueError("strategy must be one of: " + ", ".join(STRATEGIES))
         for name in ("session_open", "entry_cutoff", "flatten_time"):
             try:
                 hm(getattr(self, name))
@@ -158,12 +190,27 @@ class Config:
                 raise ValueError(f"{name} must look like HH:MM")
         if self.stop_mode not in ("range", "mid"):
             raise ValueError("stop_mode must be 'range' or 'mid'")
-        if self.range_minutes < 1 or self.confirm_minutes < 1:
-            raise ValueError("range and confirm minutes must be at least 1")
+        if self.tjr_entry not in ("edge", "mid"):
+            raise ValueError("tjr_entry must be 'edge' or 'mid'")
+        if min(self.range_minutes, self.confirm_minutes, self.tjr_tf, self.tjr_swing,
+               self.tjr_bos_within, self.tjr_expiry) < 1:
+            raise ValueError("minutes and candle counts must be at least 1")
         if self.reward_risk <= 0:
             raise ValueError("reward:risk must be above 0")
         if self.qty < 1 or self.max_trades_per_day < 1:
             raise ValueError("qty and max trades must be at least 1")
+        if self.strategy == "tjr" and not (self.tjr_use_pd or self.tjr_use_pm):
+            raise ValueError("pick at least one liquidity source (previous day or premarket)")
+
+    def describe(self):
+        tail = (f"{self.reward_risk}R target, last entry {self.entry_cutoff}, "
+                f"max {self.max_trades_per_day}/day{', long only' if self.long_only else ''}")
+        if self.strategy == "tjr":
+            liq = "+".join(n for n, on in (("prev day", self.tjr_use_pd), ("premarket", self.tjr_use_pm)) if on)
+            return (f"TJR-style: sweep of {liq} high/low, break of structure within {self.tjr_bos_within} "
+                    f"x {self.tjr_tf}m candles, limit at gap {self.tjr_entry}, " + tail)
+        return (f"ORB: {self.range_minutes}m range, {self.confirm_minutes}m close confirm, "
+                f"stop={self.stop_mode}, " + tail)
 
 
 @dataclass
@@ -233,7 +280,7 @@ class OrbDay:
             side = "short"
         else:
             return None
-        return {"side": side, "time": close_time, "trigger": close,
+        return {"side": side, "type": "market", "time": close_time, "trigger": close, "price": close,
                 "range_hi": self.hi, "range_lo": self.lo}
 
     def on_bar(self, b: Bar):
@@ -284,6 +331,201 @@ class OrbDay:
         return stop, target, risk
 
 
+
+class TjrDay:
+    """TJR-style model for one day, fed COMPLETED 1-minute bars (premarket included).
+
+    1. Liquidity: previous day's regular-hours high/low and the premarket high/low.
+       A level counts only if the session opens on the near side of it.
+    2. Sweep: a candle trades through a level (high taken = look for shorts,
+       low taken = look for longs). Each level can be swept once a day.
+    3. Break of structure: within `tjr_bos_within` candles, a candle CLOSES beyond the
+       lowest low (for shorts) / highest high (for longs) of the `tjr_swing` candles
+       before the sweep. If price runs further first, the sweep extreme moves with it.
+    4. Fair value gap: the latest 3-candle gap in the move from the sweep to the break.
+       No gap, no trade.
+    5. Entry: a limit order at the gap's near edge or middle, waiting `tjr_expiry`
+       candles. Stop beyond the sweep extreme; target reward_risk x risk.
+    """
+
+    def __init__(self, cfg: Config, day: date, prev_hi=None, prev_lo=None):
+        self.cfg = cfg
+        self.day = day
+        self.open_dt = datetime.combine(day, hm(cfg.session_open), ET)
+        self.cutoff = datetime.combine(day, hm(cfg.entry_cutoff), ET)
+        self.pm_start = datetime.combine(day, dtime(4, 0), ET)
+        self.tf = timedelta(minutes=cfg.tjr_tf)
+        self.prev_hi, self.prev_lo = prev_hi, prev_lo
+        self.pm_hi = self.pm_lo = None
+        self.levels = {}          # name -> [value, "high"|"low", still_available]
+        self.candles = []         # completed session candles: dict t,o,h,l,c
+        self.cur = None
+        self.setup = None         # active sweep waiting for a break of structure
+        self.trades_taken = 0
+        self.finalized = False    # True once the session has started
+        self.skip_reason = None
+        self.events = []          # human-readable notes for the paper log
+
+    def liquidity(self):
+        return {k: round(v[0], 4) for k, v in self.levels.items()}
+
+    def _start_session(self, first_open):
+        self.finalized = True
+        cands = []
+        if self.cfg.tjr_use_pd and self.prev_hi is not None:
+            cands += [("PDH", self.prev_hi, "high"), ("PDL", self.prev_lo, "low")]
+        if self.cfg.tjr_use_pm and self.pm_hi is not None:
+            cands += [("PMH", self.pm_hi, "high"), ("PML", self.pm_lo, "low")]
+        for name, val, kind in cands:
+            ok = first_open < val if kind == "high" else first_open > val
+            self.levels[name] = [val, kind, ok]
+        if not any(v[2] for v in self.levels.values()):
+            self.skip_reason = ("no liquidity levels" if not self.levels
+                                else "opened beyond every level")
+        else:
+            self.events.append("Liquidity: " + ", ".join(
+                f"{k} {v[0]:.2f}" + ("" if v[2] else " (already taken)") for k, v in self.levels.items()))
+
+    def on_bar(self, b: Bar):
+        if b.t < self.open_dt:
+            if b.t >= self.pm_start:
+                self.pm_hi = b.h if self.pm_hi is None else max(self.pm_hi, b.h)
+                self.pm_lo = b.l if self.pm_lo is None else min(self.pm_lo, b.l)
+            return None
+        if not self.finalized:
+            self._start_session(b.o)
+        idx = int((b.t - self.open_dt).total_seconds() // 60) // self.cfg.tjr_tf
+        start = self.open_dt + idx * self.tf
+        sig = None
+        if self.cur and self.cur["t"] != start:        # last minute of that candle was missing
+            sig = self._close(self.cur)
+            self.cur = None
+        if self.cur is None:
+            self.cur = {"t": start, "o": b.o, "h": b.h, "l": b.l, "c": b.c}
+        else:
+            c = self.cur
+            c["h"], c["l"], c["c"] = max(c["h"], b.h), min(c["l"], b.l), b.c
+        if b.t + ONE_MIN == start + self.tf:
+            s2 = self._close(self.cur)
+            self.cur = None
+            sig = sig or s2
+        return sig
+
+    def _close(self, c):
+        self.candles.append(c)
+        i = len(self.candles) - 1
+        end = c["t"] + self.tf
+        if self.skip_reason or end > self.cutoff or self.trades_taken >= self.cfg.max_trades_per_day:
+            return None
+        cfg, cs = self.cfg, self.candles
+
+        def structure(j, side):
+            prior = cs[max(0, j - cfg.tjr_swing):j] or [cs[j]]
+            return min(x["l"] for x in prior) if side == "short" else max(x["h"] for x in prior)
+
+        # 1) sweeps of untaken levels (the newest sweep wins)
+        for name, lv in self.levels.items():
+            val, kind, avail = lv
+            if not avail:
+                continue
+            if kind == "high" and c["h"] > val:
+                side, ext = "short", c["h"]
+            elif kind == "low" and c["l"] < val:
+                side, ext = "long", c["l"]
+            else:
+                continue
+            lv[2] = False
+            if side == "long" and cfg.long_only:
+                continue
+            self.setup = {"side": side, "level_name": name, "level": val, "extreme": ext,
+                          "sweep_i": i, "sweep_time": c["t"], "struct": structure(i, side)}
+            self.events.append(f"Swept {name} {val:.2f} at {c['t']:%H:%M} "
+                               f"(extreme {ext:.2f}); watching for a break "
+                               f"{'below' if side == 'short' else 'above'} {self.setup['struct']:.2f}")
+        s = self.setup
+        if not s:
+            return None
+
+        # 2) price runs further: move the extreme and the structure level with it
+        if s["sweep_i"] != i and ((s["side"] == "short" and c["h"] > s["extreme"]) or
+                                  (s["side"] == "long" and c["l"] < s["extreme"])):
+            s["extreme"] = c["h"] if s["side"] == "short" else c["l"]
+            s["sweep_i"], s["sweep_time"] = i, c["t"]
+            s["struct"] = structure(i, s["side"])
+            return None
+        if i - s["sweep_i"] > cfg.tjr_bos_within:
+            self.events.append(f"No break of structure after the {s['level_name']} sweep: setup dropped")
+            self.setup = None
+            return None
+        if i == s["sweep_i"]:
+            return None
+
+        # 3) break of structure: a close beyond the structure level
+        short = s["side"] == "short"
+        if not ((short and c["c"] < s["struct"]) or (not short and c["c"] > s["struct"])):
+            return None
+        self.setup = None
+
+        # 4) the latest fair value gap in the displacement leg
+        zone = None
+        for k in range(i, s["sweep_i"] + 1, -1):
+            a, z = cs[k - 2], cs[k]
+            if short and a["l"] > z["h"]:
+                zone = (z["h"], a["l"], cs[k - 1]["t"])
+                break
+            if not short and a["h"] < z["l"]:
+                zone = (a["h"], z["l"], cs[k - 1]["t"])
+                break
+        if not zone:
+            self.events.append(f"Break of structure at {end:%H:%M} but no fair value gap: no trade")
+            return None
+        lo, hi, gap_t = zone
+        if cfg.tjr_entry == "mid":
+            entry = (lo + hi) / 2
+        else:
+            entry = lo if short else hi
+        stop = s["extreme"] + cfg.tjr_stop_buffer if short else s["extreme"] - cfg.tjr_stop_buffer
+        if (short and not (c["c"] < entry < stop)) or (not short and not (stop < entry < c["c"])):
+            self.events.append(f"Break of structure at {end:%H:%M} but the gap is not above/below price: no trade")
+            return None
+        risk = abs(stop - entry)
+        target = entry - cfg.reward_risk * risk if short else entry + cfg.reward_risk * risk
+        expires = min(end + cfg.tjr_expiry * self.tf, self.cutoff)
+        if expires <= end:
+            self.events.append(f"Break of structure at {end:%H:%M} is at the last entry time: no trade")
+            return None
+        return {"side": s["side"], "type": "limit", "time": end, "price": entry, "trigger": c["c"],
+                "stop": stop, "target": target, "expires": expires,
+                "setup": f"{s['level_name']} sweep", "level_name": s["level_name"], "level": s["level"],
+                "sweep_extreme": s["extreme"], "sweep_time": s["sweep_time"].strftime("%H:%M"),
+                "fvg_lo": lo, "fvg_hi": hi, "fvg_time": gap_t.strftime("%H:%M"),
+                "bos_time": end.strftime("%H:%M"), "liq": self.liquidity()}
+
+
+def make_day(cfg: Config, day: date, prev=None):
+    """The strategy object for one trading day. prev = (high, low) of the previous session."""
+    if cfg.strategy == "tjr":
+        return TjrDay(cfg, day, *(prev or (None, None)))
+    return OrbDay(cfg, day)
+
+
+def plan(strat, sig):
+    """(entry, stop, target) for a signal: limit setups carry their own, ORB derives them."""
+    if "stop" in sig:
+        return sig["price"], sig["stop"], sig["target"]
+    lv = strat.levels(sig["side"], sig["price"])
+    return (sig["price"], lv[0], lv[1]) if lv else None
+
+
+def session_hilo(bars, session_open="09:30", close="16:00"):
+    """High and low of the regular session in a list of one day's bars."""
+    o, c = hm(session_open), hm(close)
+    rth = [b for b in bars if o <= b.t.time() < c]
+    if not rth:
+        return None
+    return max(b.h for b in rth), min(b.l for b in rth)
+
+
 # --------------------------------------------------------------------------
 # Backtest
 # --------------------------------------------------------------------------
@@ -314,26 +556,47 @@ def backtest(cfg: Config, bars, start: date = None, end: date = None):
     """Returns (trades, skipped_counts, n_days, n_no_signal_days)."""
     days = group_days(bars)
     trades, skipped, n_days, no_signal = [], {}, 0, 0
+    prev = None
     for day, dbars in days.items():
+        this_hilo = session_hilo(dbars, cfg.session_open)
         if (start and day < start) or (end and day > end):
+            prev = this_hilo or prev
             continue
         n_days += 1
-        orb = OrbDay(cfg, day)
+        strat = make_day(cfg, day, prev)
+        prev = this_hilo or prev
         flatten = datetime.combine(day, hm(cfg.flatten_time), ET)
         pos, pending = None, None
         traded = False
 
         for b in dbars:
-            # 1) fill a pending signal at this bar's open
+            limit_fill = False
+            # 1) fill a pending order
             if pending and pos is None:
-                lv = orb.levels(pending["side"], b.o)
-                if lv and b.t < flatten:
-                    stop, target, risk = lv
-                    pos = dict(pending, entry=b.o, entry_time=b.t, stop=stop,
-                               target=target, risk=risk)
-                    orb.trades_taken += 1
+                side = pending["side"]
+                if pending["type"] == "market":
+                    lv = strat.levels(side, b.o)
+                    if lv and b.t < flatten:
+                        stop, target, risk = lv
+                        pos = dict(pending, entry=b.o, entry_time=b.t, stop=stop, target=target, risk=risk)
+                    pending = None
+                elif b.t >= pending["expires"] or b.t >= flatten:
+                    pending = None                                    # limit order expired
+                else:
+                    L, stop, target = pending["price"], pending["stop"], pending["target"]
+                    touched = b.h >= L if side == "short" else b.l <= L
+                    if touched:
+                        px = max(L, b.o) if side == "short" else min(L, b.o)
+                        risk = (stop - px) if side == "short" else (px - stop)
+                        if risk > 0:
+                            pos = dict(pending, entry=px, entry_time=b.t, risk=risk)
+                            limit_fill = True
+                        pending = None
+                    elif (side == "short" and b.l <= target) or (side == "long" and b.h >= target):
+                        pending = None                                # ran to target without us
+                if pos:
+                    strat.trades_taken += 1
                     traded = True
-                pending = None
 
             # 2) manage an open position on this bar
             if pos:
@@ -343,29 +606,29 @@ def backtest(cfg: Config, bars, start: date = None, end: date = None):
                 elif pos["side"] == "long":
                     if b.l <= pos["stop"]:                 # stop first if both hit (conservative)
                         exit_px, reason = min(pos["stop"], b.o), "stop"
-                    elif b.h >= pos["target"]:
+                    elif b.h >= pos["target"] and not limit_fill:
                         exit_px, reason = max(pos["target"], b.o), "target"
                 else:
                     if b.h >= pos["stop"]:
                         exit_px, reason = max(pos["stop"], b.o), "stop"
-                    elif b.l <= pos["target"]:
+                    elif b.l <= pos["target"] and not limit_fill:
                         exit_px, reason = min(pos["target"], b.o), "target"
                 if reason:
                     trades.append(close_trade(cfg, pos, exit_px, b.t, reason))
                     pos = None
 
             # 3) look for a new signal
-            sig = orb.on_bar(b)
+            sig = strat.on_bar(b)
             if sig and pos is None and pending is None and b.t + ONE_MIN < flatten:
                 pending = sig
 
         if pos:  # data ended before flatten time (e.g. an early-close day)
             last = dbars[-1]
             trades.append(close_trade(cfg, pos, last.c, last.t + ONE_MIN, "eod"))
-        if orb.skip_reason:
-            key = orb.skip_reason.split(" (")[0]
+        if strat.skip_reason:
+            key = strat.skip_reason.split(" (")[0]
             skipped[key] = skipped.get(key, 0) + 1
-        elif orb.finalized and not traded:
+        elif strat.finalized and not traded:
             no_signal += 1
 
     return trades, skipped, n_days, no_signal
@@ -374,21 +637,29 @@ def backtest(cfg: Config, bars, start: date = None, end: date = None):
 def close_trade(cfg, pos, exit_px, exit_time, reason):
     d = 1 if pos["side"] == "long" else -1
     move = (exit_px - pos["entry"]) * d - 2 * cfg.slippage
-    return {
+    r4 = lambda v: round(v, 4) if isinstance(v, (int, float)) else v  # noqa: E731
+    t = {
         "date": pos["entry_time"].date().isoformat(),
         "side": pos["side"],
+        "setup": pos.get("setup", "breakout"),
         "entry_time": pos["entry_time"].strftime("%H:%M"),
-        "entry": round(pos["entry"], 4),
-        "stop": round(pos["stop"], 4),
-        "target": round(pos["target"], 4),
-        "range_hi": round(pos["range_hi"], 4),
-        "range_lo": round(pos["range_lo"], 4),
+        "entry": r4(pos["entry"]),
+        "stop": r4(pos["stop"]),
+        "target": r4(pos["target"]),
         "exit_time": exit_time.strftime("%H:%M"),
-        "exit": round(exit_px, 4),
+        "exit": r4(exit_px),
         "reason": reason,
         "r_multiple": round(move / pos["risk"], 3),
         "pnl": round(move * cfg.qty, 2),
     }
+    if cfg.strategy == "tjr":
+        liq = pos.get("liq") or {}
+        t.update({k: r4(pos.get(k)) for k in ("level_name", "level", "sweep_extreme", "sweep_time",
+                                               "bos_time", "fvg_lo", "fvg_hi", "fvg_time")})
+        t.update({k.lower(): liq.get(k, "") for k in ("PDH", "PDL", "PMH", "PML")})
+    else:
+        t.update({"range_hi": r4(pos["range_hi"]), "range_lo": r4(pos["range_lo"])})
+    return t
 
 
 def stats(trades):
@@ -430,14 +701,12 @@ def stats(trades):
 
 
 def summarize(trades, skipped, n_days, cfg, no_signal=0):
-    print(f"\nORB backtest  {cfg.symbol}  | {n_days} days of data")
-    print(f"Rules: {cfg.range_minutes}m range, {cfg.confirm_minutes}m close confirm, "
-          f"stop={cfg.stop_mode}, target={cfg.reward_risk}R, cutoff {cfg.entry_cutoff}, "
-          f"max {cfg.max_trades_per_day}/day{', long only' if cfg.long_only else ''}"
-          f"{f', slippage {cfg.slippage}/share/side' if cfg.slippage else ''}")
+    print(f"\nBacktest  {cfg.symbol}  | {n_days} days of data")
+    print("Rules: " + cfg.describe()
+          + (f", slippage {cfg.slippage}/share/side" if cfg.slippage else ""))
     if skipped:
         print("Days skipped: " + ", ".join(f"{k}: {v}" for k, v in skipped.items()))
-    print(f"Days with no breakout trade: {no_signal}")
+    print(f"Days with no trade: {no_signal}")
     s = stats(trades)
     if not trades:
         print("No trades.")
@@ -453,6 +722,8 @@ def summarize(trades, skipped, n_days, cfg, no_signal=0):
             g = s[name]
             print(f"  {name.title()}: {g['trades']} trades, {g['win_rate']:.1f}% wins, {g['total_r']:+.2f}R")
     print(f"P&L at {cfg.qty} share(s)/trade: {s['pnl']:+.2f} (before commissions)")
+
+
 
 
 # --------------------------------------------------------------------------
@@ -555,7 +826,7 @@ def flatten_symbol(symbol, dry, log=print):
 
 
 class PaperTrader:
-    """Runs the ORB rules live against an Alpaca paper account. Call run() in a thread; stop() ends it."""
+    """Runs a strategy live against an Alpaca paper account. Call run() in a thread; stop() ends it."""
 
     LATE_SIGNAL = timedelta(minutes=3)   # older signals (seen on a restart) are not traded
 
@@ -565,11 +836,13 @@ class PaperTrader:
         self.log_path, self.on_log = log_path, on_log
         self._stop = threading.Event()
         self.lock = threading.Lock()
-        self.orb = None
+        self.strat = None
+        self.pending = None            # a resting limit order (TJR)
+        self.order_seq = 0             # order ids used today
         self.state = {
-            "running": False, "status": "starting", "day": None,
-            "range_hi": None, "range_lo": None, "skip_reason": None,
-            "signals": [], "bars": [], "account": None, "position": None,
+            "running": False, "status": "starting", "day": None, "strategy": cfg.strategy,
+            "range_hi": None, "range_lo": None, "skip_reason": None, "levels": {},
+            "pending_order": None, "signals": [], "bars": [], "account": None, "position": None,
             "flatten_at": None, "last_check": None, "error": None,
         }
 
@@ -614,14 +887,28 @@ class PaperTrader:
         return pos
 
     def _orders_placed_today(self, day_open):
-        """Bot orders already placed today (so a restart doesn't trade twice)."""
+        """(trades, orders) the bot already placed today, so a restart doesn't trade twice.
+        Cancelled/expired orders don't count as trades but still use up an order id."""
         if self.dry_run:
-            return 0
+            return 0, 0
         prefix = f"orb-{self.cfg.symbol}-{day_open.date().isoformat()}-"
         orders = api("GET", PAPER_TRADING_URL, "/v2/orders", {
             "status": "all", "symbols": self.cfg.symbol, "limit": 100,
             "after": day_open.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")}) or []
-        return sum(1 for o in orders if (o.get("client_order_id") or "").startswith(prefix))
+        mine = [o for o in orders if (o.get("client_order_id") or "").startswith(prefix)]
+        return (sum(1 for o in mine if o.get("status") not in ("canceled", "expired", "rejected")),
+                len(mine))
+
+    def _previous_session(self, day):
+        """(high, low) of the most recent regular session before `day`."""
+        start = datetime.combine(day - timedelta(days=7), dtime(9, 0), ET)
+        end = datetime.combine(day, dtime(0, 0), ET)
+        days = group_days(fetch_bars(self.cfg.symbol, start, end, self.feed))
+        for d in sorted(days, reverse=True):
+            hl = session_hilo(days[d], self.cfg.session_open)
+            if hl:
+                return hl
+        return None
 
     # ---- main loop ----
     def run(self):
@@ -637,9 +924,7 @@ class PaperTrader:
             return
         self.log(f"Connected to Alpaca PAPER account {acct.get('account_number')} "
                  f"| equity {acct.get('equity')} | {'DRY RUN, no orders' if self.dry_run else 'orders ON'}")
-        self.log(f"Watching {cfg.symbol}: {cfg.range_minutes}m range, {cfg.confirm_minutes}m confirm, "
-                 f"stop={cfg.stop_mode}, {cfg.reward_risk}R target, cutoff {cfg.entry_cutoff}, "
-                 f"max {cfg.max_trades_per_day}/day, qty {cfg.qty}{', long only' if cfg.long_only else ''}")
+        self.log(f"Watching {cfg.symbol}, qty {cfg.qty}. {cfg.describe()}")
 
         current_day, done_today, last_t = None, False, None
         while not self._stop.is_set():
@@ -660,14 +945,15 @@ class PaperTrader:
 
                 if now.date() != current_day:
                     current_day = now.date()
-                    self.orb, done_today, last_t = OrbDay(cfg, current_day), False, None
-                    self.orb.trades_taken = self._orders_placed_today(self.orb.open_dt)
-                    self._set(day=current_day.isoformat(), range_hi=None, range_lo=None,
-                              skip_reason=None, signals=[], bars=[])
+                    prev = self._previous_session(current_day) if cfg.strategy == "tjr" else None
+                    self.strat, done_today, last_t, self.pending = make_day(cfg, current_day, prev), False, None, None
+                    self.strat.trades_taken, self.order_seq = self._orders_placed_today(self.strat.open_dt)
+                    self._set(day=current_day.isoformat(), range_hi=None, range_lo=None, levels={},
+                              skip_reason=None, signals=[], bars=[], pending_order=None)
                     self.log(f"New session {current_day}"
-                             + (f" ({self.orb.trades_taken} bot order(s) already placed today)"
-                                if self.orb.trades_taken else ""))
-                orb = self.orb
+                             + (f" ({self.strat.trades_taken} bot order(s) already placed today)"
+                                if self.strat.trades_taken else ""))
+                strat = self.strat
 
                 # Flatten at the set time, or 5 minutes before an early close.
                 flatten = datetime.combine(current_day, hm(cfg.flatten_time), ET)
@@ -679,6 +965,8 @@ class PaperTrader:
                 if now >= flatten:
                     if not done_today:
                         flatten_symbol(cfg.symbol, self.dry_run, self.log)
+                        self.pending = None
+                        self._set(pending_order=None)
                         done_today = True
                         self.log("Done for the day.")
                         self._refresh_account()
@@ -686,42 +974,43 @@ class PaperTrader:
                     self._sleep(60)
                     continue
 
-                if now < orb.open_dt:
+                if now < strat.open_dt and cfg.strategy != "tjr":
                     self._set(status="waiting for the open")
                 else:
-                    bars = fetch_bars(cfg.symbol, orb.open_dt, now, self.feed)
+                    since = datetime.combine(current_day, dtime(4, 0), ET) if cfg.strategy == "tjr" else strat.open_dt
+                    bars = fetch_bars(cfg.symbol, since, now, self.feed)
+                    show_from = strat.open_dt - timedelta(minutes=30)
                     new = []
                     for b in bars:
                         if (last_t is not None and b.t <= last_t) or b.t + ONE_MIN > now:
                             continue                      # already seen, or still forming
                         last_t = b.t
-                        new.append([b.t.strftime("%H:%M"), b.o, b.h, b.l, b.c])
-                        was_final = orb.finalized
-                        sig = orb.on_bar(b)
-                        if orb.finalized and not was_final:
-                            if orb.skip_reason:
-                                self.log(f"Opening range {orb.lo:.2f}-{orb.hi:.2f}: skipping today ({orb.skip_reason})")
+                        if b.t >= show_from:
+                            new.append([b.t.strftime("%H:%M"), b.o, b.h, b.l, b.c])
+                        self._watch_pending(b)
+                        was_final = strat.finalized
+                        sig = strat.on_bar(b)
+                        if isinstance(strat, OrbDay) and strat.finalized and not was_final:
+                            if strat.skip_reason:
+                                self.log(f"Opening range {strat.lo:.2f}-{strat.hi:.2f}: skipping today ({strat.skip_reason})")
                             else:
-                                self.log(f"Opening range set: high {orb.hi:.2f}, low {orb.lo:.2f}")
+                                self.log(f"Opening range set: high {strat.hi:.2f}, low {strat.lo:.2f}")
+                        for ev in getattr(strat, "events", []):
+                            self.log(ev)
+                        if hasattr(strat, "events"):
+                            strat.events.clear()
                         if sig:
                             self._handle_signal(sig, now)
+                    self._check_pending(now)
                     with self.lock:
                         self.state["bars"].extend(new)
-                        self.state.update(range_hi=orb.hi, range_lo=orb.lo, skip_reason=orb.skip_reason)
+                        if isinstance(strat, OrbDay):
+                            self.state.update(range_hi=strat.hi, range_lo=strat.lo)
+                        else:
+                            self.state["levels"] = {k: [v[0], v[2]] for k, v in strat.levels.items()}
+                        self.state["skip_reason"] = strat.skip_reason
                     pos = self._refresh_account()
-                    if pos:
-                        status = "in a position"
-                    elif not orb.finalized:
-                        status = "building the opening range"
-                    elif orb.skip_reason:
-                        status = f"skipping today: {orb.skip_reason}"
-                    elif orb.trades_taken >= cfg.max_trades_per_day:
-                        status = "max trades taken, waiting for flatten time"
-                    elif now >= orb.cutoff:
-                        status = "past entry cutoff, waiting for flatten time"
-                    else:
-                        status = "watching for a breakout"
-                    self._set(status=status, error=None)
+                    self._set(status=self._status_text(pos, now), error=None)
             except Exception as e:  # keep running through network hiccups
                 self.log(f"Error: {e}")
                 self._set(error=str(e))
@@ -733,43 +1022,132 @@ class PaperTrader:
         self._set(running=False, status="stopped")
         self.log("Paper trader stopped.")
 
+    def _status_text(self, pos, now):
+        strat, cfg = self.strat, self.cfg
+        if pos:
+            return "in a position"
+        if self.pending:
+            p = self.pending
+            return f"limit {p['side']} order waiting at {p['price']:.2f} until {p['expires']:%H:%M}"
+        if not strat.finalized:
+            return "building the opening range" if cfg.strategy == "orb" else "waiting for the open (tracking premarket)"
+        if strat.skip_reason:
+            return f"skipping today: {strat.skip_reason}"
+        if strat.trades_taken >= cfg.max_trades_per_day:
+            return "max trades taken, waiting for flatten time"
+        if now >= strat.cutoff:
+            return "past the last entry time, waiting for flatten time"
+        if cfg.strategy == "tjr":
+            s = strat.setup
+            if s:
+                return (f"{s['level_name']} swept: waiting for a break "
+                        f"{'below' if s['side'] == 'short' else 'above'} {s['struct']:.2f}")
+            return "watching for a liquidity sweep"
+        return "watching for a breakout"
+
+    def _record(self, rec, action):
+        rec["action"] = action
+        with self.lock:
+            for r in self.state["signals"]:
+                if r is rec:
+                    return
+            self.state["signals"].append(rec)
+
     def _handle_signal(self, sig, now):
-        cfg, orb = self.cfg, self.orb
-        rec = {"time": sig["time"].strftime("%H:%M"), "side": sig["side"],
-               "trigger": round(sig["trigger"], 4), "action": ""}
-        lv = orb.levels(sig["side"], sig["trigger"])
-        if lv:
-            rec["stop"], rec["target"] = round(lv[0], 2), round(lv[1], 2)
-
-        def done(action):
-            rec["action"] = action
-            with self.lock:
-                self.state["signals"].append(rec)
-
+        cfg, strat = self.cfg, self.strat
+        rec = {"time": sig["time"].strftime("%H:%M"), "side": sig["side"], "type": sig["type"],
+               "trigger": round(sig["price"], 4), "action": "", "setup": sig.get("setup", "breakout")}
+        p = plan(strat, sig)
+        if p:
+            rec["stop"], rec["target"] = round(p[1], 2), round(p[2], 2)
         if now - sig["time"] > self.LATE_SIGNAL:
-            orb.trades_taken += 1      # the backtest would have taken it; don't trade later today
+            strat.trades_taken += 1      # the backtest would have taken it; don't trade later today
             self.log(f"Signal {sig['side']} at {rec['time']} was before the bot started: not traded")
-            return done("missed (bot started late)")
-        if not lv:
-            return done("skipped (no room for a stop)")
+            return self._record(rec, "missed (bot started late)")
+        if not p:
+            return self._record(rec, "skipped (no room for a stop)")
+        if self.pending:
+            self.log(f"Signal {sig['side']} ignored: a limit order is already waiting")
+            return self._record(rec, "ignored (limit order already waiting)")
         if api("GET", PAPER_TRADING_URL, f"/v2/positions/{cfg.symbol}"):
             self.log(f"Signal {sig['side']} ignored: already in a position")
-            return done("ignored (already in a position)")
-        stop, target, _ = lv
-        orb.trades_taken += 1
-        self.log(f"SIGNAL {sig['side'].upper()} at {rec['time']} close {sig['trigger']:.2f} "
-                 f"| stop {stop:.2f} | target {target:.2f}")
+            return self._record(rec, "ignored (already in a position)")
+        entry, stop, target = p
+        if sig["type"] == "market":
+            strat.trades_taken += 1      # limit orders count once they fill, as in the backtest
+        self.order_seq += 1
+        kind = "LIMIT " if sig["type"] == "limit" else ""
+        self.log(f"SIGNAL {kind}{sig['side'].upper()} ({rec['setup']}) at {rec['time']} "
+                 f"{'limit ' if kind else 'close '}{entry:.2f} | stop {stop:.2f} | target {target:.2f}"
+                 + (f" | gap {sig['fvg_lo']:.2f}-{sig['fvg_hi']:.2f}" if "fvg_lo" in sig else ""))
+        order = {"symbol": cfg.symbol, "qty": str(cfg.qty), "side": "buy" if sig["side"] == "long" else "sell",
+                 "time_in_force": "day", "order_class": "bracket",
+                 "client_order_id": f"orb-{cfg.symbol}-{strat.day.isoformat()}-{self.order_seq}",
+                 "take_profit": {"limit_price": f"{target:.2f}"}, "stop_loss": {"stop_price": f"{stop:.2f}"}}
+        if sig["type"] == "limit":
+            order.update(type="limit", limit_price=f"{entry:.2f}")
+        else:
+            order["type"] = "market"
+        oid = None
         if self.dry_run:
-            return done("dry run (no order)")
-        order = api("POST", PAPER_TRADING_URL, "/v2/orders", body={
-            "symbol": cfg.symbol, "qty": str(cfg.qty),
-            "side": "buy" if sig["side"] == "long" else "sell",
-            "type": "market", "time_in_force": "day", "order_class": "bracket",
-            "client_order_id": f"orb-{cfg.symbol}-{orb.day.isoformat()}-{orb.trades_taken}",
-            "take_profit": {"limit_price": f"{target:.2f}"},
-            "stop_loss": {"stop_price": f"{stop:.2f}"}})
-        self.log(f"Bracket order submitted: id {order.get('id')} status {order.get('status')}")
-        done(f"order sent ({order.get('status')})")
+            self._record(rec, "dry run (no order)" if sig["type"] == "market" else "dry run: limit waiting")
+        else:
+            resp = api("POST", PAPER_TRADING_URL, "/v2/orders", body=order)
+            oid = resp.get("id")
+            self.log(f"Bracket order submitted: id {oid} status {resp.get('status')}")
+            self._record(rec, f"order sent ({resp.get('status')})" if sig["type"] == "market" else "limit order waiting")
+        if sig["type"] == "limit":
+            self.pending = {"id": oid, "side": sig["side"], "price": entry, "stop": stop, "target": target,
+                            "expires": sig["expires"], "rec": rec, "after": sig["time"], "done": None}
+            self._set(pending_order={"side": sig["side"], "price": entry, "stop": stop, "target": target,
+                                     "expires": sig["expires"].strftime("%H:%M"), "from": rec["time"],
+                                     "fvg_lo": sig.get("fvg_lo"), "fvg_hi": sig.get("fvg_hi"),
+                                     "level_name": sig.get("level_name"), "level": sig.get("level")})
+
+    def _watch_pending(self, b):
+        """Track a resting limit order against each new bar (fills for dry runs, invalidation for both)."""
+        p = self.pending
+        if not p or p["done"] or b.t < p["after"]:
+            return
+        short = p["side"] == "short"
+        if (short and b.h >= p["price"]) or (not short and b.l <= p["price"]):
+            p["done"] = "filled"
+        elif (short and b.l <= p["target"]) or (not short and b.h >= p["target"]):
+            p["done"] = "target reached first"
+        elif b.t + ONE_MIN >= p["expires"]:
+            p["done"] = "expired"
+
+    def _check_pending(self, now):
+        p = self.pending
+        if not p:
+            return
+        if not self.dry_run and p["id"]:
+            o = api("GET", PAPER_TRADING_URL, f"/v2/orders/{p['id']}") or {}
+            st = o.get("status")
+            if st == "filled" or (st == "partially_filled" and p["done"] != "filled"):
+                self.log(f"Limit entry filled at {o.get('filled_avg_price')}")
+                self.strat.trades_taken += 1
+                self._record(p["rec"], "filled")
+                self.pending = None
+            elif st in ("canceled", "expired", "rejected"):
+                self.log(f"Limit order {st}")
+                self._record(p["rec"], f"order {st}")
+                self.pending = None
+            elif p["done"] in ("target reached first", "expired") or now >= p["expires"]:
+                api("DELETE", PAPER_TRADING_URL, f"/v2/orders/{p['id']}")
+                why = p["done"] if p["done"] in ("target reached first", "expired") else "expired"
+                self.log(f"Cancelled the unfilled limit order ({why})")
+                self._record(p["rec"], f"cancelled ({why})")
+                self.pending = None
+        elif p["done"] or now >= p["expires"]:
+            why = p["done"] or "expired"
+            if why == "filled":
+                self.strat.trades_taken += 1
+            self.log(f"[dry-run] limit order {'would have filled' if why == 'filled' else 'cancelled: ' + why}")
+            self._record(p["rec"], "dry run: would have filled" if why == "filled" else f"dry run: {why}")
+            self.pending = None
+        if not self.pending:
+            self._set(pending_order=None)
 
 
 def cmd_paper(a, cfg):
@@ -787,22 +1165,34 @@ def cmd_paper(a, cfg):
 def build_parser():
     strat = argparse.ArgumentParser(add_help=False)
     g = strat.add_argument_group("strategy")
+    g.add_argument("--strategy", choices=list(STRATEGIES), default="orb",
+                   help="orb = opening range breakout, tjr = sweep + break of structure + fair value gap")
     g.add_argument("--symbol", default="SPY")
-    g.add_argument("--range-minutes", type=int, default=15)
-    g.add_argument("--confirm-minutes", type=int, default=5, help="1 = enter on any 1m close")
     g.add_argument("--session-open", default="09:30")
     g.add_argument("--entry-cutoff", default="11:30", help="no new entries after this ET time")
     g.add_argument("--flatten-time", default="15:55")
-    g.add_argument("--stop-mode", choices=["range", "mid"], default="range")
     g.add_argument("--rr", type=float, default=2.0, help="reward:risk target multiple")
     g.add_argument("--max-trades", type=int, default=1, help="max entries per day")
-    g.add_argument("--max-range-pct", type=float, default=0.0)
-    g.add_argument("--min-range-pct", type=float, default=0.0)
     g.add_argument("--long-only", action="store_true")
     g.add_argument("--qty", type=int, default=1, help="shares per trade")
     g.add_argument("--slippage", type=float, default=0.0, help="backtest: $/share lost per side")
+    o = strat.add_argument_group("opening range breakout")
+    o.add_argument("--range-minutes", type=int, default=15)
+    o.add_argument("--confirm-minutes", type=int, default=5, help="1 = enter on any 1m close")
+    o.add_argument("--stop-mode", choices=["range", "mid"], default="range")
+    o.add_argument("--max-range-pct", type=float, default=0.0)
+    o.add_argument("--min-range-pct", type=float, default=0.0)
+    t = strat.add_argument_group("TJR-style")
+    t.add_argument("--tjr-tf", type=int, default=5, help="candle minutes for sweeps/structure/gaps")
+    t.add_argument("--tjr-no-prev-day", action="store_true", help="don't use previous day high/low")
+    t.add_argument("--tjr-no-premarket", action="store_true", help="don't use premarket high/low")
+    t.add_argument("--tjr-swing", type=int, default=5)
+    t.add_argument("--tjr-bos-within", type=int, default=6)
+    t.add_argument("--tjr-entry", choices=["edge", "mid"], default="mid")
+    t.add_argument("--tjr-expiry", type=int, default=6)
+    t.add_argument("--tjr-stop-buffer", type=float, default=0.0)
 
-    p = argparse.ArgumentParser(description="15-minute ORB bot: download, backtest, paper trade.")
+    p = argparse.ArgumentParser(description="ORB / TJR strategy bot: download, backtest, paper trade.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     d = sub.add_parser("download", help="fetch 1-minute bars from Alpaca to CSV")
@@ -823,12 +1213,15 @@ def build_parser():
 
 
 def config_from(a) -> Config:
-    cfg = Config(symbol=a.symbol.upper(), session_open=a.session_open,
+    cfg = Config(strategy=a.strategy, symbol=a.symbol.upper(), session_open=a.session_open,
                  range_minutes=a.range_minutes, confirm_minutes=a.confirm_minutes,
                  entry_cutoff=a.entry_cutoff, flatten_time=a.flatten_time,
                  stop_mode=a.stop_mode, reward_risk=a.rr, max_trades_per_day=a.max_trades,
                  max_range_pct=a.max_range_pct, min_range_pct=a.min_range_pct,
-                 long_only=a.long_only, qty=a.qty, slippage=a.slippage)
+                 long_only=a.long_only, qty=a.qty, slippage=a.slippage,
+                 tjr_tf=a.tjr_tf, tjr_use_pd=not a.tjr_no_prev_day, tjr_use_pm=not a.tjr_no_premarket,
+                 tjr_swing=a.tjr_swing, tjr_bos_within=a.tjr_bos_within, tjr_entry=a.tjr_entry,
+                 tjr_expiry=a.tjr_expiry, tjr_stop_buffer=a.tjr_stop_buffer)
     cfg.validate()
     return cfg
 

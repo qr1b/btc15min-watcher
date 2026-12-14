@@ -163,7 +163,8 @@ def run_backtest(body):
 def run_sweep(body):
     base = body.get("config") or {}
     grid = body.get("grid") or {}
-    keys = [k for k in ("reward_risk", "stop_mode", "confirm_minutes", "range_minutes", "entry_cutoff")
+    keys = [k for k in ("reward_risk", "stop_mode", "confirm_minutes", "range_minutes", "entry_cutoff",
+                        "tjr_tf", "tjr_entry", "tjr_swing", "tjr_bos_within", "tjr_expiry")
             if grid.get(k)]
     combos = list(itertools.product(*[grid[k] for k in keys])) if keys else [()]
     if len(combos) > MAX_SWEEP:
