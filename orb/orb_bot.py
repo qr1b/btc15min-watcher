@@ -793,6 +793,10 @@ def fetch_bars(symbol, start: datetime, end: datetime, feed="iex", progress=None
 def download_csv(symbol, start: date, end: date, out_path, feed="iex", progress=None):
     s = datetime.combine(start, dtime(4, 0), ET)
     e = datetime.combine(end, dtime(20, 0), ET)
+    # Free Alpaca plans can't ask for the last 15 minutes of SIP data, so stop a bit before now.
+    e = min(e, datetime.now(ET) - timedelta(minutes=16))
+    if e <= s:
+        raise ValueError("That date range has no finished trading data yet. Pick dates in the past.")
     bars = fetch_bars(symbol.upper(), s, e, feed, progress)
     with open(out_path, "w", newline="") as f:
         w = csv.writer(f)

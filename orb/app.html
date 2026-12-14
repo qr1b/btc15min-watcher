@@ -915,6 +915,7 @@ let dlTimer = null, dlSeen = null;
 $("d_go").onclick = async () => {
   $("d_status").innerHTML = "";
   if (!STATUS.keys) return showErr("d_status", "Connect your Alpaca keys in step 1 first (or upload a CSV below).");
+  dlSeen = "";   // show this download's result, however quickly it finishes
   try {
     await call("/api/download", { symbol: $("d_symbol").value, start: $("d_start").value, end: $("d_end").value, feed: $("d_feed").value });
     refreshStatus();
@@ -922,7 +923,7 @@ $("d_go").onclick = async () => {
 };
 function renderDownload() {
   const d = STATUS.download;
-  if (!d) return;
+  if (!d) { if (dlSeen === null) dlSeen = ""; return; }
   if (d.running) {
     $("d_go").disabled = true; $("d_go").innerHTML = `<span class="spin"></span>Downloading…`;
     $("d_status").innerHTML = `<div class="msg info">${esc(d.symbol)}: ${d.bars.toLocaleString()} bars${d.upto ? " · through " + esc(d.upto) : ""}<div class="progress"><div></div></div></div>`;

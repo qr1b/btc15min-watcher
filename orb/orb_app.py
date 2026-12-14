@@ -244,7 +244,10 @@ def start_download(body):
             job["bars"], job["done"] = n, True
             STATE.bars_for(name)   # warm the cache so the file list shows its dates
         except Exception as e:
-            job["error"] = str(e)
+            msg = str(e)
+            if "subscription" in msg.lower() or "sip" in msg.lower():
+                msg += " Try the IEX feed, which every Alpaca account can use."
+            job["error"] = msg
             try:
                 os.remove(tmp)
             except OSError:
