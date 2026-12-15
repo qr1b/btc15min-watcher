@@ -122,7 +122,9 @@ private suspend fun optimize(days: Long, holdout: Double) {
         val rules = "${Fmt.pct(c.oddsMin)}-${Fmt.pct(c.oddsMax)} <=${Fmt.countdown(c.maxSecondsLeft.toLong())} " +
             "cush ${if (c.cushionEnabled) "$" + c.cushionUsd.toLong() else "off"} " +
             "stop ${if (c.stopLossEnabled) "$" + c.stopLossCc / CC_PER_DOLLAR else "off"} " +
-            "gap ${if (c.gapEnabled) "$" + c.gapUsd.toLong() else "off"}"
+            "gap ${if (c.gapEnabled) "$" + c.gapUsd.toLong() else "off"}" +
+            (if (c.lateExitEnabled) " late \$${c.lateExitUsd.toLong()}@${c.lateExitSecondsLeft}s" else "") +
+            (if (c.takeProfitEnabled) " tp ${Fmt.money(c.takeProfitCc)}" else "")
         return "%-52s train %4d tr %5.1f%% %10s | test %3d tr %5.1f%% %10s dd %s".format(
             rules, tr.trades, tr.winRate * 100, Fmt.signedMoney(tr.netCc),
             te?.trades ?: 0, (te?.winRate ?: 0.0) * 100, te?.let { Fmt.signedMoney(it.netCc) } ?: "-", te?.let { Fmt.money(it.maxDrawdownCc) } ?: "-",

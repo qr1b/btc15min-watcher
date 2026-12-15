@@ -219,6 +219,20 @@ fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest
             if (a.gapEnabled) NumberField(a.gapUsd, { v -> vm.updateAuto { it.copy(gapUsd = v) } }, Modifier.fillMaxWidth(), prefix = "$", decimals = 2)
         }
         RuleRow(
+            "Last-minute exit",
+            "Near the close, sell at the bid if BTC is \$X or more past the price to beat against you (\$0 = on the losing side at all)",
+            a.lateExitEnabled, { v -> vm.updateAuto { it.copy(lateExitEnabled = v) } },
+        ) {
+            if (a.lateExitEnabled) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                NumberField(a.lateExitUsd, { v -> vm.updateAuto { it.copy(lateExitUsd = v) } }, Modifier.weight(1f), prefix = "$", suffix = " past", decimals = 2)
+                Spacer(Modifier.width(Space.s))
+                NumberField(
+                    a.lateExitSecondsLeft / 60.0, { v -> vm.updateAuto { it.copy(lateExitSecondsLeft = (v * 60).toInt().coerceAtLeast(1)) } },
+                    Modifier.weight(1f), suffix = " min left", decimals = 1, max = 15.0,
+                )
+            }
+        }
+        RuleRow(
             "Take profit", "Sell at the bid when the gain, after the exit fee, reaches \$X",
             a.takeProfitEnabled, { v -> vm.updateAuto { it.copy(takeProfitEnabled = v) } },
         ) {

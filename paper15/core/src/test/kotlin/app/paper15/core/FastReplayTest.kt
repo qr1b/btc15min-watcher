@@ -51,16 +51,30 @@ class FastReplayTest {
             AutoConfig(sizeDollarsCc = 400 * CC_PER_DOLLAR, maxEntriesPerMarket = 3, sideMode = SideMode.UP_ONLY, takeProfitEnabled = true, takeProfitCc = 8 * CC_PER_DOLLAR),
             AutoConfig(sizeMode = SizeMode.CONTRACTS, sizeContracts = 300, maxEntriesPerMarket = 2, sideMode = SideMode.DOWN_ONLY, cushionEnabled = false),
         )
+        // Take profit and last-minute exits are searched too, on a smaller grid.
+        val exitSpec = spec.copy(
+            stopLossUsd = Axis(10.0, 10.0, 1.0), searchGap = false,
+            searchTakeProfit = true, takeProfitUsd = Axis(3.0, 9.0, 6.0),
+            searchLateExit = true, lateExitUsd = Axis(0.0, 15.0, 15.0), lateExitMinutes = Axis(1.0, 3.0, 2.0),
+        )
         var traded = 0
-        for (base in bases) for (cfg in spec.grid(base) + base.copy(timeEnabled = false, oddsEnabled = false)) {
+        var lateExits = 0
+        var targets = 0
+        val configs = bases.flatMap { spec.grid(it) + it.copy(timeEnabled = false, oddsEnabled = false) } + exitSpec.grid(bases[0])
+        assertTrue(configs.count { it.lateExitEnabled } > 100 && configs.count { it.takeProfitEnabled } > 100)
+        for (cfg in configs) {
             val start = 300 * CC_PER_DOLLAR // small bankroll so "not enough cash" happens too
             val fast = bt.run(p, cfg, start).trades
             val slow = ref.trades(ms, cfg, start)
             assertEquals("config $cfg", slow, fast)
+            lateExits += fast.count { it.exitReason == ExitReason.LATE }
+            targets += fast.count { it.exitReason == ExitReason.TAKE_PROFIT }
             val full = bt.run(p, cfg, start).stats
             assertEquals("stats $cfg", full.copy(curve = emptyList()), bt.run(p, cfg, start, keepTrades = false).stats)
             traded += fast.size
         }
         assertTrue(traded > 1000)
+        assertTrue("late exits fired: $lateExits", lateExits > 50)
+        assertTrue("take profits fired: $targets", targets > 50)
     }
 }

@@ -162,3 +162,49 @@ class GapExitTest {
         assertTrue(d is ExitDecision.Sell && d.reason == ExitReason.STOP_LOSS)
     }
 }
+
+class LateExitTest {
+    private val fees = FeeModel()
+    private val engine = RuleEngine(fees)
+    private val cfg = AutoConfig(stopLossEnabled = false, lateExitEnabled = true, lateExitUsd = 10.0, lateExitSecondsLeft = 60)
+
+    /** Strike $100,000; [left] seconds to the close. */
+    private fun at(btc: Double?, left: Long) =
+        MarketSnapshot("T", 1_000 - left, 1_000, 100_000.0, Quote.fromYes(300, 310), btc)
+
+    private val up = OpenPosition(Side.UP, 50, 50L * 870 * CC_PER_MILLI + fees.buyFee(50, 870))
+    private val down = OpenPosition(Side.DOWN, 50, 50L * 870 * CC_PER_MILLI + fees.buyFee(50, 870))
+
+    @Test fun `sells Up with a minute left when BTC is $10 or more below the price to beat`() {
+        val d = engine.evaluateExit(up, at(99_990.0, 60), cfg)
+        assertTrue(d is ExitDecision.Sell && d.reason == ExitReason.LATE && d.price == 300)
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(up, at(99_990.01, 60), cfg)) // only $9.99 past
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(up, at(99_900.0, 61), cfg)) // too early
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(up, at(null, 30), cfg)) // no BTC price
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(up, at(99_900.0, 30), cfg.copy(lateExitEnabled = false)))
+    }
+
+    @Test fun `Down mirrors it above the price to beat, and $0 sells on the losing side at all`() {
+        assertTrue(engine.evaluateExit(down, at(100_010.0, 45), cfg) is ExitDecision.Sell)
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(down, at(100_005.0, 45), cfg))
+        assertTrue(engine.evaluateExit(down, at(100_000.5, 45), cfg.copy(lateExitUsd = 0.0)) is ExitDecision.Sell)
+        assertEquals(ExitDecision.Hold, engine.evaluateExit(down, at(99_999.5, 45), cfg.copy(lateExitUsd = 0.0)))
+    }
+
+    @Test fun `optimizer grid adds take profit and last-minute exit when searched`() {
+        val one = app.paper15.core.backtest.Axis(1.0, 1.0, 1.0)
+        val spec = app.paper15.core.backtest.OptimizerSpec(
+            oddsMinPct = app.paper15.core.backtest.Axis(80.0, 80.0, 1.0), oddsMaxPct = app.paper15.core.backtest.Axis(90.0, 90.0, 1.0),
+            minutesLeft = one, cushionUsd = app.paper15.core.backtest.Axis(0.0, 0.0, 1.0),
+            includeNoStop = true, stopLossUsd = app.paper15.core.backtest.Axis(10.0, 10.0, 1.0), searchGap = false,
+            searchTakeProfit = true, takeProfitUsd = app.paper15.core.backtest.Axis(5.0, 7.5, 2.5),
+            searchLateExit = true, lateExitUsd = app.paper15.core.backtest.Axis(0.0, 10.0, 10.0), lateExitMinutes = app.paper15.core.backtest.Axis(1.0, 2.0, 1.0),
+        )
+        val g = spec.grid(AutoConfig())
+        assertEquals(2 * 3 * 5, g.size) // stop x (2 targets + none) x (2 x 2 late + none)
+        assertTrue(g.any { it.takeProfitEnabled && it.takeProfitCc == 75_000L })
+        assertTrue(g.any { it.lateExitEnabled && it.lateExitUsd == 10.0 && it.lateExitSecondsLeft == 120 })
+        assertEquals(2, spec.copy(searchTakeProfit = false, searchLateExit = false).grid(AutoConfig()).size)
+        assertTrue(spec.copy(searchTakeProfit = false, searchLateExit = false).grid(AutoConfig()).none { it.takeProfitEnabled || it.lateExitEnabled })
+    }
+}

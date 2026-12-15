@@ -21,6 +21,7 @@ import app.paper15.ui.screens.BacktestScreen
 import app.paper15.ui.screens.BacktestViewModel
 import app.paper15.ui.screens.MarketScreen
 import app.paper15.ui.screens.RangeChoice
+import app.paper15.ui.screens.SearchSize
 import app.paper15.ui.screens.SettingsScreen
 import app.paper15.ui.screens.StatsScreen
 import app.paper15.ui.theme.Paper15Theme
@@ -127,7 +128,8 @@ class ScreenshotTest {
             Thread.sleep(500)
             shadowOf(Looper.getMainLooper()).idle()
         }
-        bt.setSpec { it.copy(oddsMinPct = it.oddsMinPct.copy(from = 85.0, to = 85.0)) }
+        bt.setSearchSize(SearchSize.QUICK)
+        bt.setSpec { it.copy(searchLateExit = true, searchTakeProfit = true) }
         bt.runOptimizer()
         val until2 = System.currentTimeMillis() + 120_000
         while (System.currentTimeMillis() < until2 && (bt.ui.value.optimizing || bt.ui.value.rows.isEmpty()) && bt.ui.value.error == null) {

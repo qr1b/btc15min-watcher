@@ -78,7 +78,10 @@ Up, ≤ strike − X for Down), size in dollars (fees included) or contracts, ma
 (Winning = whichever side the market prices higher, Up only, Down only), stop loss and take profit (on the
 bot's own position, marked at the bid after the exit fee), and a **gap exit**: sell at the bid when BTC comes
 back within $X of the price to beat on the position's side (Up: BTC − strike ≤ X; Down: strike − BTC ≤ X;
-$0 = sell when it crosses). Exits are checked in the order stop loss, gap, take profit. Manual positions
+$0 = sell when it crosses). A **last-minute exit** sells at the bid when, with a set time left (1:00 by
+default), BTC is $X or more past the price to beat against the position (Up: strike − BTC ≥ X; Down:
+BTC − strike ≥ X; $0 = on the losing side at all). In backtests the last bar before the close is 1:00 out,
+so "1 minute" means one final check. Exits are checked in the order stop loss, gap, last-minute, take profit. Manual positions
 are never auto-closed. The Auto tab also shows a live checklist of each entry rule, computed by the same
 `RuleEngine.checklist` the bot uses.
 
@@ -102,8 +105,12 @@ the on-device cache in seconds.
 Results: trades, win rate, net profit, ROI, max drawdown, average win and loss, break-even win rate for the
 average entry price (entry price + fee per contract), equity curve and trade list.
 
-The optimizer grid-searches odds min/max, minutes left, cushion, stop loss (including off) and gap exit
-(including off), in parallel across CPU cores, off the main thread with a progress bar. It ranks results by
+The optimizer menu is short. Pick a **search size** (Quick, Standard or Deep), which sets the odds, time and
+cushion levels. Then switch on the **exit rules to try**: stop loss, gap exit, last-minute exit and take
+profit, each tried at a few levels and also off. Finally choose whether to **check on unseen days**. The exact
+from/to/step ranges are under a folded **Customize ranges** section. With stop loss and gap on, Quick is 540
+combinations, Standard 3,150 and Deep 28,080; each extra exit rule triples the count (the limit is 50,000).
+Runs are spread across CPU cores, off the main thread, with a progress bar. It ranks results by
 net profit with trade count and drawdown, and flags rows under 30 trades as unreliable or likely overfit.
 Tap a row to apply it to the Auto settings.
 

@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -42,6 +43,7 @@ import app.paper15.core.Fmt
 import app.paper15.core.Side
 import app.paper15.core.backtest.Axis
 import app.paper15.core.backtest.OptimizerRow
+import app.paper15.core.backtest.OptimizerSpec
 import app.paper15.ui.MainViewModel
 import app.paper15.ui.components.AccentButton
 import app.paper15.ui.components.Cell
@@ -70,6 +72,7 @@ fun describe(a: AutoConfig): String = buildList {
     add(if (a.cushionEnabled) "${Fmt.usd(a.cushionUsd, 0)} cushion" else "no cushion")
     add(if (a.stopLossEnabled) "${Fmt.money(a.stopLossCc)} stop" else "no stop")
     if (a.gapEnabled) add("${Fmt.usd(a.gapUsd, 0)} gap exit")
+    if (a.lateExitEnabled) add("sell if ${Fmt.usd(a.lateExitUsd, 0)} past with ${Fmt.countdown(a.lateExitSecondsLeft.toLong())} left")
     if (a.takeProfitEnabled) add("${Fmt.money(a.takeProfitCc)} target")
 }.joinToString("  ·  ")
 
@@ -185,45 +188,50 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
 
         item {
             SectionLabel("Optimizer")
-            Note("Grid search over the ranges below, on the selected date range. Size, side and entries come from the Auto tab.")
-            AxisEditor("Odds min %", ui.spec.oddsMinPct) { a -> bt.setSpec { it.copy(oddsMinPct = a) } }
-            AxisEditor("Odds max %", ui.spec.oddsMaxPct) { a -> bt.setSpec { it.copy(oddsMaxPct = a) } }
-            AxisEditor("Minutes left", ui.spec.minutesLeft) { a -> bt.setSpec { it.copy(minutesLeft = a) } }
-            AxisEditor("Cushion $ (0 = off)", ui.spec.cushionUsd) { a -> bt.setSpec { it.copy(cushionUsd = a) } }
-            AxisEditor("Stop loss $", ui.spec.stopLossUsd) { a -> bt.setSpec { it.copy(stopLossUsd = a) } }
-            SwitchLine("Also test with no stop loss", ui.spec.includeNoStop) { v -> bt.setSpec { it.copy(includeNoStop = v) } }
-            SwitchLine("Search gap exit", ui.spec.searchGap) { v -> bt.setSpec { it.copy(searchGap = v) } }
-            if (ui.spec.searchGap) {
-                AxisEditor("Gap exit $", ui.spec.gapUsd) { a -> bt.setSpec { it.copy(gapUsd = a) } }
-                SwitchLine("Also test with no gap exit", ui.spec.includeNoGap) { v -> bt.setSpec { it.copy(includeNoGap = v) } }
-            }
-            Spacer(Modifier.height(Space.s))
-            Text("Train / test split", style = MaterialTheme.typography.titleSmall)
+            Note("Tries many versions of your rules and ranks them. Size, side and entries come from the Auto tab.")
+            Text("Search size", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(Space.s))
             Segmented(
-                listOf(0.0, 0.2, 0.3, 0.5), ui.spec.holdout,
-                { if (it == 0.0) "Off" else "Test last ${(it * 100).toInt()}%" },
-                { h -> bt.setSpec { it.copy(holdout = h) } }, Modifier.fillMaxWidth(),
+                SearchSize.entries, ui.searchSize, { it?.label ?: "" }, { it?.let(bt::setSearchSize) }, Modifier.fillMaxWidth(),
             )
+            Note(ui.searchSize?.blurb ?: "Custom ranges (set below).")
+
+            Spacer(Modifier.height(Space.s))
+            Text("Exit rules to try", style = MaterialTheme.typography.titleSmall)
+            Note("Each one is tried at a few levels and also switched off.")
+            SwitchLine("Stop loss", ui.spec.searchStop) { v -> bt.setSpec { it.copy(searchStop = v) } }
+            SwitchLine("Gap exit", ui.spec.searchGap) { v -> bt.setSpec { it.copy(searchGap = v) } }
+            SwitchLine("Last-minute exit", ui.spec.searchLateExit) { v -> bt.setSpec { it.copy(searchLateExit = v) } }
+            SwitchLine("Take profit", ui.spec.searchTakeProfit) { v -> bt.setSpec { it.copy(searchTakeProfit = v) } }
+
+            Spacer(Modifier.height(Space.s))
+            SwitchLine("Check on unseen days", ui.spec.holdout > 0) { v -> bt.setSpec { it.copy(holdout = if (v) 0.3 else 0.0) } }
             Note(
-                if (ui.spec.holdout > 0) "Rules are tuned on the earlier ${(100 - ui.spec.holdout * 100).toInt()}% of markets, then run once on the " +
-                    "latest ${(ui.spec.holdout * 100).toInt()}%, which the search never saw. A setting that only wins on the first part was probably luck."
-                else "No holdout: results are scored on the same markets they were tuned on, so the top rows flatter themselves.",
+                if (ui.spec.holdout > 0) "Tunes on the first ${(100 - ui.spec.holdout * 100).toInt()}% of the dates, then tests on the last " +
+                    "${(ui.spec.holdout * 100).toInt()}%. Rules that only win on the first part were probably luck."
+                else "Off: results are scored on the same days they were tuned on, so the top rows look better than they are.",
             )
+
+            CustomizeRanges(ui.spec) { f -> bt.setSpec(custom = true, f = f) }
+
             val combos = remember(ui.spec) { ui.spec.grid(AutoConfig()).size }
-            Note("$combos combinations")
+            Spacer(Modifier.height(Space.s))
+            Text(
+                "%,d combinations".format(combos) + if (combos > MAX_COMBOS) "  ·  too many, use a smaller search" else "",
+                style = MaterialTheme.typography.bodySmall, color = if (combos > MAX_COMBOS) pal.down else pal.muted,
+            )
+            Spacer(Modifier.height(Space.s))
             if (ui.optimizing) {
                 val (d, t) = ui.optProgress ?: (0 to combos)
                 if (ui.loading != null) {
                     LoadingPanel(ui.loading, dl, stopLabel = null) { bt.cancel() }
                 } else {
                     LinearProgressIndicator(progress = { if (t == 0) 0f else d / t.toFloat() }, Modifier.fillMaxWidth())
-                    Note("$d of $t")
+                    Note("%,d of %,d".format(d, t))
                 }
                 QuietButton("Cancel", { bt.cancel() }, Modifier.fillMaxWidth())
             } else {
-                AccentButton("Run optimizer", { bt.runOptimizer() }, Modifier.fillMaxWidth(), enabled = combos in 1..20_000 && ui.loading == null)
-                if (combos > 20_000) Note("Narrow the ranges: more than 20,000 combinations.")
+                AccentButton("Run optimizer", { bt.runOptimizer() }, Modifier.fillMaxWidth(), enabled = combos in 1..MAX_COMBOS && ui.loading == null)
             }
             if (ui.rows.isNotEmpty()) {
                 Spacer(Modifier.height(Space.m))
@@ -280,6 +288,43 @@ private fun LoadingPanel(label: String?, dl: app.paper15.data.DownloadState, sto
     }
 }
 
+private const val MAX_COMBOS = 50_000
+
+/** The detailed ranges, folded away: most people only need the presets above. */
+@Composable
+private fun CustomizeRanges(spec: OptimizerSpec, onChange: ((OptimizerSpec) -> OptimizerSpec) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Customize ranges", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        Icon(
+            painterResource(R.drawable.ic_expand), if (open) "Hide" else "Show", tint = P.palette.muted,
+            modifier = Modifier.size(20.dp).rotate(if (open) 180f else 0f),
+        )
+    }
+    if (!open) return
+    Note("From, to and step for each setting.")
+    AxisEditor("Odds min %", spec.oddsMinPct) { a -> onChange { it.copy(oddsMinPct = a) } }
+    AxisEditor("Odds max %", spec.oddsMaxPct) { a -> onChange { it.copy(oddsMaxPct = a) } }
+    AxisEditor("Minutes left", spec.minutesLeft) { a -> onChange { it.copy(minutesLeft = a) } }
+    AxisEditor("Cushion $ (0 = off)", spec.cushionUsd) { a -> onChange { it.copy(cushionUsd = a) } }
+    if (spec.searchStop) AxisEditor("Stop loss $", spec.stopLossUsd) { a -> onChange { it.copy(stopLossUsd = a) } }
+    if (spec.searchGap) AxisEditor("Gap exit $", spec.gapUsd) { a -> onChange { it.copy(gapUsd = a) } }
+    if (spec.searchLateExit) {
+        AxisEditor("Last-minute $ past", spec.lateExitUsd) { a -> onChange { it.copy(lateExitUsd = a) } }
+        AxisEditor("…with minutes left", spec.lateExitMinutes) { a -> onChange { it.copy(lateExitMinutes = a) } }
+    }
+    if (spec.searchTakeProfit) AxisEditor("Take profit $", spec.takeProfitUsd) { a -> onChange { it.copy(takeProfitUsd = a) } }
+    if (spec.holdout > 0) {
+        Spacer(Modifier.height(Space.s))
+        Text("Unseen days held back", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(Space.s))
+        Segmented(listOf(0.2, 0.3, 0.5), spec.holdout, { "Last ${(it * 100).toInt()}%" }, { h -> onChange { it.copy(holdout = h) } }, Modifier.fillMaxWidth())
+    }
+}
+
 @Composable
 private fun AxisEditor(label: String, a: Axis, onChange: (Axis) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -316,7 +361,9 @@ private fun OptRow(rank: Int, row: OptimizerRow, onApply: () -> Unit) {
                 "${Fmt.pct(c.oddsMin)}-${Fmt.pct(c.oddsMax)}  ·  <=${Fmt.countdown(c.maxSecondsLeft.toLong())}  ·  " +
                     "cush ${if (c.cushionEnabled) "$" + c.cushionUsd.toLong() else "off"}  ·  " +
                     "stop ${if (c.stopLossEnabled) "$" + c.stopLossCc / CC_PER_DOLLAR else "off"}  ·  " +
-                    "gap ${if (c.gapEnabled) "$" + c.gapUsd.toLong() else "off"}",
+                    "gap ${if (c.gapEnabled) "$" + c.gapUsd.toLong() else "off"}" +
+                    (if (c.lateExitEnabled) "  ·  last ${Fmt.countdown(c.lateExitSecondsLeft.toLong())} \$${c.lateExitUsd.toLong()} past" else "") +
+                    (if (c.takeProfitEnabled) "  ·  target ${Fmt.money(c.takeProfitCc)}" else ""),
                 style = MaterialTheme.typography.bodySmall, color = dim, modifier = Modifier.weight(1f),
             )
         }

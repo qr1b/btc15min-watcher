@@ -25,6 +25,13 @@ data class AutoConfig(
     /** Gap exit: sell when BTC comes back within $X of the price to beat on our side. */
     val gapEnabled: Boolean = false,
     val gapUsd: Double = 10.0,
+    /**
+     * Last-minute exit: with [lateExitSecondsLeft] or less to go, sell if BTC is
+     * [lateExitUsd] or more past the price to beat against us ($0 = on the losing side at all).
+     */
+    val lateExitEnabled: Boolean = false,
+    val lateExitUsd: Double = 10.0,
+    val lateExitSecondsLeft: Int = 60,
 )
 
 sealed interface EntryDecision {
@@ -40,7 +47,7 @@ sealed interface EntryDecision {
 }
 
 enum class ExitReason(val label: String) {
-    STOP_LOSS("Stop loss"), GAP("Gap exit"), TAKE_PROFIT("Take profit"), MANUAL("Sold"), SETTLED("Settled")
+    STOP_LOSS("Stop loss"), GAP("Gap exit"), LATE("Last-minute exit"), TAKE_PROFIT("Take profit"), MANUAL("Sold"), SETTLED("Settled")
 }
 
 sealed interface ExitDecision {
@@ -198,14 +205,14 @@ class RuleEngine(private val fees: FeeModel) {
         pos.contracts.toLong() * bid * CC_PER_MILLI - fees.sellFee(pos.contracts, bid) - pos.costCc
 
     /**
-     * Exit rules, checked in order: stop loss, gap exit, take profit. All sell at the bid.
-     * The gap exit needs a BTC price; without one it holds.
+     * Exit rules, checked in order: stop loss, gap exit, last-minute exit, take profit. All
+     * sell at the bid. The gap and last-minute exits need a BTC price; without one they hold.
      */
     fun evaluateExit(pos: OpenPosition, s: MarketSnapshot, cfg: AutoConfig): ExitDecision =
-        evaluateExit(pos, s.quote.bid(pos.side) ?: -1, s.btc ?: Double.NaN, s.strike, cfg)
+        evaluateExit(pos, s.quote.bid(pos.side) ?: -1, s.btc ?: Double.NaN, s.strike, s.secondsLeft, cfg)
 
     /** Same rules on plain values: [bid] -1 = no bid, [btc] NaN = no price. */
-    fun evaluateExit(pos: OpenPosition, bid: Milli, btc: Double, strike: Double, cfg: AutoConfig): ExitDecision {
+    fun evaluateExit(pos: OpenPosition, bid: Milli, btc: Double, strike: Double, secondsLeft: Long, cfg: AutoConfig): ExitDecision {
         if (pos.contracts <= 0 || bid < 0) return ExitDecision.Hold
         val fee = fees.sellFee(pos.contracts, bid)
         val pnl = pos.contracts.toLong() * bid * CC_PER_MILLI - fee - pos.costCc
@@ -214,6 +221,10 @@ class RuleEngine(private val fees: FeeModel) {
             // Distance on our side of the line: positive = still winning.
             val lead = if (pos.side == Side.UP) btc - strike else strike - btc
             if (lead <= cfg.gapUsd) return ExitDecision.Sell(ExitReason.GAP, bid, fee, pnl)
+        }
+        if (cfg.lateExitEnabled && !btc.isNaN() && secondsLeft <= cfg.lateExitSecondsLeft) {
+            val lead = if (pos.side == Side.UP) btc - strike else strike - btc
+            if (lead <= -cfg.lateExitUsd) return ExitDecision.Sell(ExitReason.LATE, bid, fee, pnl)
         }
         if (cfg.takeProfitEnabled && pnl >= cfg.takeProfitCc) return ExitDecision.Sell(ExitReason.TAKE_PROFIT, bid, fee, pnl)
         return ExitDecision.Hold

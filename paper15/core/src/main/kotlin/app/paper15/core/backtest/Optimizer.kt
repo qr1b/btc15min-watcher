@@ -31,24 +31,42 @@ data class OptimizerSpec(
     val oddsMaxPct: Axis = Axis(90.0, 95.0, 5.0),
     val minutesLeft: Axis = Axis(2.0, 6.0, 2.0),
     val cushionUsd: Axis = Axis(0.0, 60.0, 20.0),
-    val stopLossUsd: Axis = Axis(10.0, 30.0, 10.0),
+    val stopLossUsd: Axis = Axis(10.0, 20.0, 10.0),
     val includeNoStop: Boolean = true,
+    /** False: stop loss stays off in every combination. */
+    val searchStop: Boolean = true,
     /** Gap exit levels to try ($ from the price to beat). */
-    val gapUsd: Axis = Axis(0.0, 20.0, 10.0),
+    val gapUsd: Axis = Axis(0.0, 10.0, 10.0),
     val searchGap: Boolean = true,
     val includeNoGap: Boolean = true,
+    /** Take-profit targets to try ($ gain after the exit fee). */
+    val takeProfitUsd: Axis = Axis(5.0, 10.0, 5.0),
+    val searchTakeProfit: Boolean = false,
+    val includeNoTakeProfit: Boolean = true,
+    /** Last-minute exit: $ past the price to beat (against you), and minutes left when it applies. */
+    val lateExitUsd: Axis = Axis(0.0, 10.0, 10.0),
+    val lateExitMinutes: Axis = Axis(1.0, 1.0, 1.0),
+    val searchLateExit: Boolean = false,
+    val includeNoLateExit: Boolean = true,
     /** Share of the date range (latest markets) held out for testing; 0 = no split. */
     val holdout: Double = 0.3,
 ) {
     /** All combinations, skipping min >= max odds. Stop loss null means "off". */
     fun grid(base: AutoConfig): List<AutoConfig> {
-        val stops: List<Double?> = stopLossUsd.values().map { it as Double? } + if (includeNoStop) listOf(null) else emptyList()
+        val stops: List<Double?> = (if (searchStop) stopLossUsd.values().map { it as Double? } else emptyList()) +
+            if (includeNoStop || !searchStop) listOf(null) else emptyList()
         val gaps: List<Double?> = (if (searchGap) gapUsd.values().map { it as Double? } else emptyList()) +
             if (includeNoGap || !searchGap) listOf(null) else emptyList()
+        val targets: List<Double?> = (if (searchTakeProfit) takeProfitUsd.values().map { it as Double? } else emptyList()) +
+            if (includeNoTakeProfit || !searchTakeProfit) listOf(null) else emptyList()
+        val lates: List<Pair<Double, Double>?> =
+            (if (searchLateExit) lateExitUsd.values().flatMap { usd -> lateExitMinutes.values().map { m -> usd to m } } else emptyList()) +
+                if (includeNoLateExit || !searchLateExit) listOf(null) else emptyList()
         val out = ArrayList<AutoConfig>()
         for (lo in oddsMinPct.values()) for (hi in oddsMaxPct.values()) {
             if (lo >= hi) continue
-            for (mins in minutesLeft.values()) for (cush in cushionUsd.values()) for (stop in stops) for (gap in gaps) {
+            for (mins in minutesLeft.values()) for (cush in cushionUsd.values()) for (stop in stops) for (gap in gaps)
+            for (tp in targets) for (late in lates) {
                 out += base.copy(
                     oddsEnabled = true,
                     oddsMin = pctMilli(lo),
@@ -61,6 +79,11 @@ data class OptimizerSpec(
                     stopLossCc = ((stop ?: 0.0) * 10_000).toLong(),
                     gapEnabled = gap != null,
                     gapUsd = gap ?: base.gapUsd,
+                    takeProfitEnabled = tp != null,
+                    takeProfitCc = tp?.let { Math.round(it * 10_000) } ?: base.takeProfitCc,
+                    lateExitEnabled = late != null,
+                    lateExitUsd = late?.first ?: base.lateExitUsd,
+                    lateExitSecondsLeft = late?.let { (it.second * 60).toInt() } ?: base.lateExitSecondsLeft,
                 )
             }
         }

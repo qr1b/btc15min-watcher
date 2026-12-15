@@ -24,6 +24,19 @@ enum class RangeChoice(val label: String, val days: Int) {
     D1("1D", 1), D7("7D", 7), D30("30D", 30), D90("90D", 90), Y1("1Y", 365), CUSTOM("Dates", 0)
 }
 
+/** Ready-made entry-rule grids, so the optimizer works without editing ranges. */
+enum class SearchSize(val label: String, val blurb: String) {
+    QUICK("Quick", "A few odds, time and cushion levels. Seconds to run."),
+    STANDARD("Standard", "A broad sweep of odds, time and cushion. The usual choice."),
+    DEEP("Deep", "Fine steps everywhere. Slow, and easier to fool yourself with: check unseen days.");
+
+    fun apply(s: OptimizerSpec): OptimizerSpec = when (this) {
+        QUICK -> s.copy(oddsMinPct = Axis(80.0, 90.0, 5.0), oddsMaxPct = Axis(90.0, 95.0, 5.0), minutesLeft = Axis(2.0, 6.0, 2.0), cushionUsd = Axis(0.0, 60.0, 20.0))
+        STANDARD -> s.copy(oddsMinPct = Axis(70.0, 90.0, 5.0), oddsMaxPct = Axis(89.0, 99.0, 5.0), minutesLeft = Axis(1.0, 9.0, 2.0), cushionUsd = Axis(0.0, 80.0, 20.0))
+        DEEP -> s.copy(oddsMinPct = Axis(60.0, 90.0, 5.0), oddsMaxPct = Axis(85.0, 99.0, 2.0), minutesLeft = Axis(1.0, 10.0, 1.0), cushionUsd = Axis(0.0, 100.0, 20.0))
+    }
+}
+
 data class BacktestUi(
     val range: RangeChoice = RangeChoice.D7,
     val customFrom: Long? = null,
@@ -32,7 +45,9 @@ data class BacktestUi(
     val error: String? = null,
     val marketCount: Int = 0,
     val result: BacktestResult? = null,
-    val spec: OptimizerSpec = OptimizerSpec(),
+    val spec: OptimizerSpec = SearchSize.STANDARD.apply(OptimizerSpec()),
+    /** Null once the ranges are edited by hand. */
+    val searchSize: SearchSize? = SearchSize.STANDARD,
     val optimizing: Boolean = false,
     val optProgress: Pair<Int, Int>? = null,
     val rows: List<OptimizerRow> = emptyList(),
@@ -60,7 +75,11 @@ class BacktestViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRange(r: RangeChoice) = _ui.update { it.copy(range = r) }
     fun setCustom(from: Long, to: Long) = _ui.update { it.copy(range = RangeChoice.CUSTOM, customFrom = from, customTo = to) }
-    fun setSpec(f: (OptimizerSpec) -> OptimizerSpec) = _ui.update { it.copy(spec = f(it.spec)) }
+    /** [custom]: the change edits the ranges by hand, so no preset applies any more. */
+    fun setSpec(custom: Boolean = false, f: (OptimizerSpec) -> OptimizerSpec) =
+        _ui.update { it.copy(spec = f(it.spec), searchSize = if (custom) null else it.searchSize) }
+
+    fun setSearchSize(s: SearchSize) = _ui.update { it.copy(spec = s.apply(it.spec), searchSize = s) }
     fun setRankByTest(v: Boolean) = _ui.update { it.copy(rankByTest = v) }
 
     private fun window(): LongRange {
@@ -142,6 +161,8 @@ class BacktestViewModel(app: Application) : AndroidViewModel(app) {
                 cushionEnabled = r.cushionEnabled, cushionUsd = r.cushionUsd,
                 stopLossEnabled = r.stopLossEnabled, stopLossCc = r.stopLossCc,
                 gapEnabled = r.gapEnabled, gapUsd = r.gapUsd,
+                takeProfitEnabled = r.takeProfitEnabled, takeProfitCc = r.takeProfitCc,
+                lateExitEnabled = r.lateExitEnabled, lateExitUsd = r.lateExitUsd, lateExitSecondsLeft = r.lateExitSecondsLeft,
             )
         }
     }

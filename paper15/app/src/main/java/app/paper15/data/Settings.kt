@@ -72,6 +72,9 @@ class SettingsStore(ctx: Context) {
                 takeProfitCc = p.getLong("a.takeProfitCc", a.takeProfitCc),
                 gapEnabled = p.getBoolean("a.gapEnabled", a.gapEnabled),
                 gapUsd = p.getFloat("a.gapUsd", a.gapUsd.toFloat()).toDouble(),
+                lateExitEnabled = p.getBoolean("a.lateExitEnabled", a.lateExitEnabled),
+                lateExitUsd = p.getFloat("a.lateExitUsd", a.lateExitUsd.toFloat()).toDouble(),
+                lateExitSecondsLeft = p.getInt("a.lateExitSecondsLeft", a.lateExitSecondsLeft),
             ),
         )
     }
@@ -104,6 +107,9 @@ class SettingsStore(ctx: Context) {
             .putLong("a.takeProfitCc", a.takeProfitCc)
             .putBoolean("a.gapEnabled", a.gapEnabled)
             .putFloat("a.gapUsd", a.gapUsd.toFloat())
+            .putBoolean("a.lateExitEnabled", a.lateExitEnabled)
+            .putFloat("a.lateExitUsd", a.lateExitUsd.toFloat())
+            .putInt("a.lateExitSecondsLeft", a.lateExitSecondsLeft)
             .apply()
     }
 

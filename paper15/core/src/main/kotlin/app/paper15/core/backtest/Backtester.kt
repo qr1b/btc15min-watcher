@@ -198,7 +198,7 @@ class Backtester(private val fees: FeeModel) {
                         var cost = 0L
                         for (l in lots) if (l.side == side) { n += l.contracts; cost += l.costCc }
                         if (n == 0) continue
-                        val d = engine.evaluateExit(OpenPosition(side, n, cost), p.bid(b, side), p.btc[b], m.strike, cfg)
+                        val d = engine.evaluateExit(OpenPosition(side, n, cost), p.bid(b, side), p.btc[b], m.strike, p.secLeft[b], cfg)
                         if (d is ExitDecision.Sell) {
                             cash += closeLots(lots.filter { it.side == side }, d.price, d.fee, p.ts[b], d.reason, m.ticker, out)
                             lots.removeAll { it.side == side }
