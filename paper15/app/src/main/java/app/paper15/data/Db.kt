@@ -115,6 +115,9 @@ interface CacheDao {
     @Query("SELECT * FROM kalshi_bars WHERE ticker = :ticker ORDER BY endTs")
     suspend fun bars(ticker: String): List<KalshiBarEntity>
 
+    @Query("SELECT * FROM kalshi_bars WHERE ticker IN (:tickers) ORDER BY ticker, endTs")
+    suspend fun barsFor(tickers: List<String>): List<KalshiBarEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putBars(bs: List<KalshiBarEntity>)
 

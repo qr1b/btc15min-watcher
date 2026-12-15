@@ -155,6 +155,7 @@ class HistoryLoaderCacheTest {
         val loader = app.paper15.core.backtest.HistoryLoader(
             object : app.paper15.core.net.KalshiApi(http, "http://127.0.0.1:9") {
                 override suspend fun settledMarkets(minCloseTs: Long, maxCloseTs: Long, series: String) = emptyList<app.paper15.core.net.KMarket>().also { calls++ }
+                override suspend fun historicalCutoff() = 0L
             },
             app.paper15.core.net.CoinbaseApi(http, "http://127.0.0.1:9"),
             cache,
@@ -163,6 +164,55 @@ class HistoryLoaderCacheTest {
         assertEquals(0, calls)
         loader.load(now - 2 * 86_400, now)
         assertEquals(1, calls)
+    }
+}
+
+class ArchiveLoadTest {
+    /** Markets every 15 min; the cutoff falls in the middle, so both endpoints are used. */
+    @Test fun `loads archived markets one by one and recent ones in batches`() = kotlinx.coroutines.runBlocking {
+        val http = app.paper15.core.net.Http()
+        val t0 = 1_780_000_200L
+        fun mk(i: Int) = app.paper15.core.net.KMarket(
+            "M$i", "", "finalized", t0 + i * 900L, t0 + i * 900L + 900, 100.0, if (i % 2 == 0) Side.UP else Side.DOWN,
+            "", "", null, null, null,
+        )
+        val all = (0 until 200).map(::mk)
+        val cut = all[100].closeTs + 7 * 3600 // markets 0..~92 archived, the rest recent
+        fun bars(m: app.paper15.core.net.KMarket) = (1..15).map { k -> app.paper15.core.net.KCandle(m.openTs + 60L * k, 400 + k, 420 + k) }
+        val archivedCalls = java.util.concurrent.atomic.AtomicInteger()
+        val batchCalls = java.util.concurrent.atomic.AtomicInteger()
+        val api = object : app.paper15.core.net.KalshiApi(http, "http://127.0.0.1:9") {
+            override suspend fun historicalCutoff() = cut
+            override suspend fun historicalMarkets(minCloseTs: Long, maxCloseTs: Long, series: String, onPage: (Int) -> Unit) =
+                all.filter { it.closeTs < cut && it.closeTs in minCloseTs..maxCloseTs }
+            override suspend fun settledMarkets(minCloseTs: Long, maxCloseTs: Long, series: String) =
+                all.filter { it.closeTs >= cut - 3 * 3600 && it.closeTs in minCloseTs..maxCloseTs }
+            override suspend fun historicalCandles(ticker: String, startTs: Long, endTs: Long) =
+                all.first { it.ticker == ticker }.also { archivedCalls.incrementAndGet() }.let(::bars)
+            override suspend fun candles(tickers: List<String>, startTs: Long, endTs: Long) =
+                tickers.associateWith { t -> bars(all.first { it.ticker == t }) }.also { batchCalls.incrementAndGet() }
+        }
+        val cache = app.paper15.core.backtest.MemoryHistoryCache()
+        val loader = app.paper15.core.backtest.HistoryLoader(api, app.paper15.core.net.CoinbaseApi(http, "http://127.0.0.1:9"), cache)
+        val ms = loader.load(all.first().closeTs, all.last().closeTs)
+        assertEquals(200, ms.size)
+        assertEquals(listOf(415, 435), ms[150].bars.last().let { listOf(it.yesBid, it.yesAsk) })
+        val archived = all.count { it.closeTs < cut - app.paper15.core.backtest.HistoryLoader.CUTOFF_OVERLAP_SEC }
+        assertEquals(archived, archivedCalls.get())
+        assertTrue(batchCalls.get() in 1..10)
+        // Everything is cached now: a second load makes no candle calls.
+        loader.load(all.first().closeTs, all.last().closeTs)
+        assertEquals(archived, archivedCalls.get())
+    }
+
+    @Test fun `archive candle prices are dollar strings`() {
+        val a = kotlinx.serialization.json.Json.parseToJsonElement(
+            """[{"end_period_ts":1768495560,"yes_ask":{"close":"0.4500"},"yes_bid":{"close":"0.4200"}},
+               {"end_period_ts":1768495620,"yes_ask":{"close":45},"yes_bid":{"close_dollars":"0.4310"}}]""",
+        ) as kotlinx.serialization.json.JsonArray
+        val c = app.paper15.core.net.KalshiApi.parseCandles(a)
+        assertEquals(420, c[0].yesBid); assertEquals(450, c[0].yesAsk)
+        assertEquals(431, c[1].yesBid); assertEquals(450, c[1].yesAsk)
     }
 }
 

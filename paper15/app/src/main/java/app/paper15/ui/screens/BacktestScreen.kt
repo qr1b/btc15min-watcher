@@ -77,6 +77,7 @@ fun describe(a: AutoConfig): String = buildList {
 @Composable
 fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit) {
     val ui by bt.ui.collectAsStateWithLifecycle()
+    val dl by bt.download.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf(false) }
     var showAllTrades by remember { mutableStateOf(false) }
@@ -119,6 +120,13 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
                 Note("${DAY.format(Instant.ofEpochSecond(ui.customFrom!!))} to ${DAY.format(Instant.ofEpochSecond(ui.customTo!!))}")
             }
             Note("${ui.cachedMarkets} markets cached on this device. Cached data loads instantly.")
+            if (ui.range == RangeChoice.D90 || ui.range == RangeChoice.Y1 || ui.range == RangeChoice.CUSTOM) {
+                Note(
+                    "Markets older than about two months come from Kalshi's archive, one market per request, so the first " +
+                        "download is slow: roughly 10 minutes per uncached month, about 2 hours for a full year. It keeps going " +
+                        "if you leave the app, and only happens once.",
+                )
+            }
 
             SectionLabel("Rules (from the Auto tab)")
             Text(describe(settings.auto), style = MaterialTheme.typography.bodyMedium)
@@ -129,12 +137,7 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
             )
             Spacer(Modifier.height(Space.m))
             AccentButton("Run backtest", { bt.runBacktest() }, Modifier.fillMaxWidth(), enabled = ui.loading == null && !ui.optimizing)
-            ui.loading?.let {
-                Spacer(Modifier.height(Space.s))
-                if (ui.loadProgress != null) LinearProgressIndicator(progress = { ui.loadProgress!! }, Modifier.fillMaxWidth())
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
-                Note(it)
-            }
+            if (!ui.optimizing) LoadingPanel(ui.loading, dl) { bt.cancel() }
             ui.error?.let { Note("Error: $it") }
         }
 
@@ -212,7 +215,7 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
             if (ui.optimizing) {
                 val (d, t) = ui.optProgress ?: (0 to combos)
                 if (ui.loading != null) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth()); Note(ui.loading!!)
+                    LoadingPanel(ui.loading, dl, stopLabel = null) { bt.cancel() }
                 } else {
                     LinearProgressIndicator(progress = { if (t == 0) 0f else d / t.toFloat() }, Modifier.fillMaxWidth())
                     Note("$d of $t")
@@ -250,6 +253,30 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
             if (ui.cachedMarkets > 0) QuietButton("Clear cached data", { bt.clearCache() }, Modifier.fillMaxWidth(), color = pal.muted)
             Spacer(Modifier.height(Space.xl))
         }
+    }
+}
+
+/** Progress for a history load: a determinate bar with time left while downloading. */
+@Composable
+private fun LoadingPanel(label: String?, dl: app.paper15.data.DownloadState, stopLabel: String? = "Stop download", onStop: () -> Unit) {
+    if (label == null && !dl.running) return
+    Spacer(Modifier.height(Space.s))
+    val f = dl.fraction
+    if (dl.running && f != null) LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth())
+    else LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (dl.running) {
+        val eta = dl.etaSec(System.currentTimeMillis())
+        Note(
+            buildString {
+                append(dl.stage)
+                if (dl.total > 1) append("  ·  ${dl.done} of ${dl.total}")
+                if (eta != null) append("  ·  about ${Fmt.duration(eta)} left")
+            },
+        )
+        if (dl.stage.contains("candles")) Note("Keeps going if you leave the app. If you stop, what's downloaded so far stays cached.")
+        if (stopLabel != null) QuietButton(stopLabel, onStop, Modifier.fillMaxWidth())
+    } else if (label != null) {
+        Note(label)
     }
 }
 

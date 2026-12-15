@@ -45,3 +45,15 @@ class FeesTest {
         assertEquals(8_750L, half.buyFee(100, 500))
     }
 }
+
+class FeeIntegerMathTest {
+    @org.junit.Test fun `integer fee equals the BigDecimal model rounded up, for every price`() {
+        for (mult in listOf("1", "0.5", "1.25", "0.035", "2")) {
+            val f = FeeModel(multiplier = java.math.BigDecimal(mult))
+            for (price in 0..1000) for (c in listOf(1, 2, 3, 7, 10, 33, 57, 100, 999, 1234, 50_000, 1_000_000)) {
+                val exact = f.modelFeeDollars(c, price).movePointRight(6).setScale(0, java.math.RoundingMode.CEILING).toLong()
+                org.junit.Assert.assertEquals("m=$mult p=$price c=$c", exact, f.tradeFeeMicro(c, price))
+            }
+        }
+    }
+}

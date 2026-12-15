@@ -179,13 +179,23 @@ private suspend fun bench(days: Long) {
         gapUsd = Axis(0.0, 30.0, 10.0), searchGap = true, includeNoGap = true, holdout = 0.3,
     )
     val base = AutoConfig(sizeDollarsCc = 50 * CC_PER_DOLLAR, maxEntriesPerMarket = 1)
+    var rows = Optimizer(fees).run(markets, spec, base, 1000 * CC_PER_DOLLAR)
     val t1 = System.currentTimeMillis()
-    val rows = Optimizer(fees).run(markets, spec, base, 1000 * CC_PER_DOLLAR)
+    val cpu0 = java.lang.management.ManagementFactory.getThreadMXBean().let { mx -> mx.allThreadIds.sumOf { mx.getThreadCpuTime(it).coerceAtLeast(0) } }
+    rows = Optimizer(fees).run(markets, spec, base, 1000 * CC_PER_DOLLAR)
     val optMs = System.currentTimeMillis() - t1
+    val cpu1 = java.lang.management.ManagementFactory.getThreadMXBean().let { mx -> mx.allThreadIds.sumOf { mx.getThreadCpuTime(it).coerceAtLeast(0) } }
+    println("cpu      ${(cpu1 - cpu0) / 1_000_000} ms across threads (second run, JIT warm)")
     println("optimize ${rows.size} combinations in ${optMs} ms (${"%.2f".format(optMs.toDouble() / rows.size)} ms each)")
     // Fingerprint, to check a faster engine gives identical results.
     val fp = rows.sumOf { (it.result.stats.netCc * 31 + it.result.stats.trades) xor ((it.test?.stats?.netCc ?: 0) * 17) }
     println("fingerprint $fp  top ${rows.first().result.stats.netCc} / ${rows.first().result.stats.trades} trades")
+    // Spot-check the fast replay against the plain one on real data.
+    val sample = spec.grid(base).shuffled(java.util.Random(7)).take(25)
+    val bt = Backtester(fees)
+    val ref = app.paper15.core.backtest.ReferenceBacktester(fees)
+    val mismatches = sample.count { cfg -> bt.run(markets, cfg, 1000 * CC_PER_DOLLAR).trades != ref.trades(markets, cfg, 1000 * CC_PER_DOLLAR) }
+    println("check    fast vs plain replay on ${sample.size} random settings: ${if (mismatches == 0) "identical" else "$mismatches MISMATCHED"}")
 }
 
 /** Runs fixed candidate rules on an older window that no search has seen. */

@@ -72,6 +72,18 @@ object Fmt {
 
     fun signedUsd(d: Double): String = (if (d >= 0) "+" else "-") + String.format(L, "$%,.2f", abs(d))
 
+    /** Rough duration: "45 s", "12 min", "1 h 20 min". */
+    fun duration(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0)
+        if (s < 60) return "$s s"
+        val min = (s + 30) / 60
+        return when {
+            min < 60 -> "$min min"
+            min % 60 == 0L -> "${min / 60} h"
+            else -> "${min / 60} h ${min % 60} min"
+        }
+    }
+
     fun countdown(seconds: Long): String {
         val s = seconds.coerceAtLeast(0)
         return String.format(L, "%d:%02d", s / 60, s % 60)

@@ -71,7 +71,7 @@ data class OptimizerSpec(
 }
 
 /**
- * One grid point. [result] is the run on the training part (or the whole range when there
+ * One grid point (summary stats only: no trade list or equity curve). [result] is the run on the training part (or the whole range when there
  * is no holdout); [test] is the same rules on the held-out later markets, never seen
  * while choosing.
  */
@@ -101,20 +101,25 @@ class Optimizer(fees: FeeModel) {
     ): List<OptimizerRow> {
         val grid = spec.grid(base)
         val (train, test) = split(markets, spec.holdout)
-        // Snapshots are built once and shared by every grid point.
+        // Bars are flattened once and shared by every grid point.
         val trainP = Backtester.Prepared(train)
         val testP = if (test.isEmpty()) null else Backtester.Prepared(test)
         val done = AtomicInteger(0)
-        // Each grid point is independent. Small tasks keep every core busy to the end
-        // (settings with wide windows take longer than narrow ones).
+        // Settings that differ only in their exits (stop, gap, target) enter on the same
+        // bars, so entry signals are worked out once per group and shared. Groups are
+        // independent and run in parallel.
+        val groups = grid.groupBy { entryKey(it) }.values
         val rows = coroutineScope {
-            grid.chunked(TASK_SIZE).map { part ->
+            groups.map { group ->
                 async(Dispatchers.Default) {
-                    part.map { cfg ->
+                    currentCoroutineContext().ensureActive()
+                    val trainSig = backtester.signals(trainP, group[0])
+                    val testSig = testP?.let { backtester.signals(it, group[0]) }
+                    group.map { cfg ->
                         currentCoroutineContext().ensureActive()
                         val row = OptimizerRow(
-                            backtester.run(trainP, cfg, startingCashCc),
-                            testP?.let { backtester.run(it, cfg, startingCashCc) },
+                            backtester.run(trainP, cfg, startingCashCc, trainSig, keepTrades = false),
+                            testP?.let { backtester.run(it, cfg, startingCashCc, testSig!!, keepTrades = false) },
                         )
                         val d = done.incrementAndGet()
                         if (d % 16 == 0 || d == grid.size) onProgress(d, grid.size)
@@ -127,7 +132,10 @@ class Optimizer(fees: FeeModel) {
     }
 
     companion object {
-        private const val TASK_SIZE = 32
+        /** Everything the entry signals depend on. */
+        private fun entryKey(c: AutoConfig) = listOf(
+            c.oddsEnabled, c.oddsMin, c.oddsMax, c.timeEnabled, c.maxSecondsLeft, c.cushionEnabled, c.cushionUsd, c.sideMode,
+        )
 
         /** Chronological split: the latest [holdout] share of markets becomes the test set. */
         fun split(markets: List<HistMarket>, holdout: Double): Split {

@@ -32,6 +32,15 @@ class RoomHistoryCache(private val db: AppDb) : HistoryCache {
 
     override suspend fun kalshiBars(ticker: String): List<KCandle> = dao.bars(ticker).map { KCandle(it.endTs, it.yesBid, it.yesAsk) }
 
+    /** One query per 900 markets instead of one per market (a year is 35,000 markets). */
+    override suspend fun kalshiBars(tickers: List<String>): Map<String, List<KCandle>> {
+        val out = HashMap<String, List<KCandle>>(tickers.size * 2)
+        for (part in tickers.chunked(900)) {
+            dao.barsFor(part).groupBy { it.ticker }.forEach { (t, rows) -> out[t] = rows.map { KCandle(it.endTs, it.yesBid, it.yesAsk) } }
+        }
+        return out
+    }
+
     override suspend fun putKalshiBars(ticker: String, bars: List<KCandle>) = db.withTransaction {
         dao.putBars(bars.map { KalshiBarEntity(ticker, it.endTs, it.yesBid, it.yesAsk) })
         dao.markBarsLoaded(ticker)

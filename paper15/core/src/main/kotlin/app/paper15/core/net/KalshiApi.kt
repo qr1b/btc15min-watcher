@@ -81,10 +81,45 @@ open class KalshiApi(private val http: Http = Http(), private val base: String =
         return out.distinctBy { it.ticker }.sortedBy { it.closeTs }
     }
 
+    /**
+     * Markets that settled before this time (epoch seconds) have moved to Kalshi's
+     * historical archive and are only served by the /historical endpoints.
+     */
+    open suspend fun historicalCutoff(): Long =
+        ts(http.getJson("$base/historical/cutoff").obj()?.str("market_settled_ts"))
+
+    /**
+     * Archived markets closing within [minCloseTs, maxCloseTs]. The archive ignores time
+     * filters and pages newest first, so this pages until it is past [minCloseTs].
+     */
+    open suspend fun historicalMarkets(minCloseTs: Long, maxCloseTs: Long, series: String = SERIES, onPage: (Int) -> Unit = {}): List<KMarket> {
+        val out = ArrayList<KMarket>()
+        var cursor: String? = null
+        var pages = 0
+        do {
+            val url = "$base/historical/markets?series_ticker=$series&limit=1000" + (if (cursor.isNullOrEmpty()) "" else "&cursor=" + enc(cursor))
+            val root = http.getJson(url).obj() ?: break
+            val page = root.a("markets")?.mapNotNull { it.obj()?.let(::parseMarket) } ?: emptyList()
+            out += page.filter { it.closeTs in minCloseTs..maxCloseTs }
+            cursor = root.str("cursor")
+            onPage(++pages)
+            if (page.isEmpty() || page.minOf { it.closeTs } < minCloseTs) break
+            delay(PACE_MS)
+        } while (!cursor.isNullOrEmpty())
+        return out.distinctBy { it.ticker }.sortedBy { it.closeTs }
+    }
+
+    /** 1-minute candles of one archived market (the archive has no batch endpoint). */
+    open suspend fun historicalCandles(ticker: String, startTs: Long, endTs: Long): List<KCandle> {
+        costlyPacer.await()
+        val root = http.getJson("$base/historical/markets/${enc(ticker)}/candlesticks?start_ts=$startTs&end_ts=$endTs&period_interval=1").obj()
+        return parseCandles(root?.a("candlesticks"))
+    }
+
     /** 1-minute candles for several markets at once (batch endpoint). */
-    suspend fun candles(tickers: List<String>, startTs: Long, endTs: Long): Map<String, List<KCandle>> {
+    open suspend fun candles(tickers: List<String>, startTs: Long, endTs: Long): Map<String, List<KCandle>> {
         if (tickers.isEmpty()) return emptyMap()
-        batchPacer.await()
+        costlyPacer.await()
         val url = "$base/markets/candlesticks?market_tickers=${tickers.joinToString(",") { enc(it) }}" +
             "&start_ts=$startTs&end_ts=$endTs&period_interval=1"
         val root = http.getJson(url).obj() ?: return emptyMap()
@@ -98,13 +133,14 @@ open class KalshiApi(private val http: Http = Http(), private val base: String =
     }
 
     /** Single-market candles (fallback when the batch endpoint omits a ticker). */
-    suspend fun candles(ticker: String, startTs: Long, endTs: Long, series: String = SERIES): List<KCandle> {
+    open suspend fun candles(ticker: String, startTs: Long, endTs: Long, series: String = SERIES): List<KCandle> {
+        costlyPacer.await()
         val root = http.getJson("$base/series/$series/markets/${enc(ticker)}/candlesticks?start_ts=$startTs&end_ts=$endTs&period_interval=1").obj()
         return parseCandles(root?.a("candlesticks"))
     }
 
-    /** Batch candle calls cost 50 of a 600-point budget; about 5 a second stays under it. */
-    private val batchPacer = Pacer(BATCH_INTERVAL_MS)
+    /** Candle calls cost 50 of a 600-point budget; about 5 a second stays under it. */
+    private val costlyPacer = Pacer(CANDLE_INTERVAL_MS)
 
     private suspend fun markets(url: String): List<KMarket> =
         http.getJson(url).obj()?.a("markets")?.mapNotNull { it.obj()?.let(::parseMarket) } ?: emptyList()
@@ -113,7 +149,7 @@ open class KalshiApi(private val http: Http = Http(), private val base: String =
         const val BASE = "https://api.elections.kalshi.com/trade-api/v2"
         const val SERIES = "KXBTC15M"
         const val PACE_MS = 80L
-        const val BATCH_INTERVAL_MS = 210L
+        const val CANDLE_INTERVAL_MS = 210L
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
@@ -158,12 +194,22 @@ open class KalshiApi(private val http: Http = Http(), private val base: String =
             if (dollars) Units.parseMilli(p.contentOrNull) else p.contentOrNull?.toDoubleOrNull()?.let { Math.round(it * 10).toInt() }
         } ?: emptyList()
 
+        /**
+         * A candle's closing price. Live candles send "close_dollars": "0.4500"; the
+         * historical archive sends "close": "0.4500" (a dollar string); old payloads sent
+         * "close": 45 (a number, in cents).
+         */
+        private fun closeMilli(o: JsonObject): Milli? {
+            Units.parseMilli(o.str("close_dollars"))?.let { return it }
+            val p = o["close"] as? JsonPrimitive ?: return null
+            if (p.isString) return Units.parseMilli(p.contentOrNull)
+            return p.contentOrNull?.toDoubleOrNull()?.let { Math.round(it * 10).toInt() }
+        }
+
         fun parseCandles(a: JsonArray?): List<KCandle> = a?.mapNotNull { ce ->
             val c = ce.obj() ?: return@mapNotNull null
             val end = c.dbl("end_period_ts")?.toLong() ?: return@mapNotNull null
-            val bid = c.o("yes_bid")?.let { Units.parseMilli(it.str("close_dollars")) ?: it.dbl("close")?.let { v -> Math.round(v * 10).toInt() } }
-            val ask = c.o("yes_ask")?.let { Units.parseMilli(it.str("close_dollars")) ?: it.dbl("close")?.let { v -> Math.round(v * 10).toInt() } }
-            KCandle(end, bid, ask)
+            KCandle(end, c.o("yes_bid")?.let(::closeMilli), c.o("yes_ask")?.let(::closeMilli))
         }?.sortedBy { it.endTs } ?: emptyList()
     }
 }

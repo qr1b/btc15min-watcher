@@ -20,14 +20,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class RangeChoice(val label: String, val days: Int) { D1("1D", 1), D3("3D", 3), D7("7D", 7), D30("30D", 30), CUSTOM("Custom", 0) }
+enum class RangeChoice(val label: String, val days: Int) {
+    D1("1D", 1), D7("7D", 7), D30("30D", 30), D90("90D", 90), Y1("1Y", 365), CUSTOM("Dates", 0)
+}
 
 data class BacktestUi(
     val range: RangeChoice = RangeChoice.D7,
     val customFrom: Long? = null,
     val customTo: Long? = null,
     val loading: String? = null,
-    val loadProgress: Float? = null,
     val error: String? = null,
     val marketCount: Int = 0,
     val result: BacktestResult? = null,
@@ -49,6 +50,9 @@ class BacktestViewModel(app: Application) : AndroidViewModel(app) {
     val ui: StateFlow<BacktestUi> = _ui
     private var job: Job? = null
     private var loaded: Pair<LongRange, List<HistMarket>>? = null
+
+    /** History download progress; the download itself lives in the app, not this screen. */
+    val download = c.downloads.state
 
     init {
         viewModelScope.launch { _ui.update { it.copy(cachedMarkets = c.historyCache.size()) } }
@@ -77,9 +81,8 @@ class BacktestViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun markets(): List<HistMarket> {
         val w = window()
         loaded?.let { (r, ms) -> if (r == w) return ms }
-        val ms = c.history.load(w.first, w.last) { p ->
-            _ui.update { it.copy(loading = p.stage, loadProgress = if (p.total > 0) p.done / p.total.toFloat() else null) }
-        }
+        _ui.update { it.copy(loading = "Loading history") }
+        val ms = c.downloads.load(w)
         loaded = w to ms
         _ui.update { it.copy(marketCount = ms.size) }
         return ms
@@ -122,8 +125,10 @@ class BacktestViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Stops the run and any download; what has downloaded so far stays cached. */
     fun cancel() {
         job?.cancel()
+        c.downloads.cancel()
         _ui.update { it.copy(optimizing = false, loading = null) }
     }
 
@@ -142,6 +147,7 @@ class BacktestViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearCache() = viewModelScope.launch(Dispatchers.IO) {
+        c.downloads.cancel()
         c.historyCache.clear()
         loaded = null
         _ui.update { it.copy(cachedMarkets = 0) }

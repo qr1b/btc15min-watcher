@@ -122,11 +122,32 @@ class RuleEngine(private val fees: FeeModel) {
 
     private fun oddsOk(ask: Milli, cfg: AutoConfig) = ask >= cfg.oddsMin && ask <= cfg.oddsMax
 
-    private fun timeOk(s: MarketSnapshot, cfg: AutoConfig) = s.secondsLeft <= cfg.maxSecondsLeft
+    private fun timeOk(secondsLeft: Long, cfg: AutoConfig) = secondsLeft <= cfg.maxSecondsLeft
 
-    private fun cushionOk(s: MarketSnapshot, cfg: AutoConfig, side: Side): Boolean {
-        val btc = s.btc ?: return false
-        return if (side == Side.UP) btc >= s.strike + cfg.cushionUsd else btc <= s.strike - cfg.cushionUsd
+    private fun timeOk(s: MarketSnapshot, cfg: AutoConfig) = timeOk(s.secondsLeft, cfg)
+
+    /** [btc] NaN = no price. */
+    private fun cushionOk(btc: Double, strike: Double, cfg: AutoConfig, side: Side): Boolean {
+        if (btc.isNaN()) return false
+        return if (side == Side.UP) btc >= strike + cfg.cushionUsd else btc <= strike - cfg.cushionUsd
+    }
+
+    private fun cushionOk(s: MarketSnapshot, cfg: AutoConfig, side: Side) = cushionOk(s.btc ?: Double.NaN, s.strike, cfg, side)
+
+    /**
+     * The entry rules as one yes/no, for the [side] and [ask] the market offers now. The
+     * checklist, [evaluateEntry] and the backtester's precomputed entry signals all use it.
+     */
+    fun entryPasses(side: Side, ask: Milli, secondsLeft: Long, btc: Double, strike: Double, cfg: AutoConfig): Boolean =
+        secondsLeft > 0 &&
+            (!cfg.oddsEnabled || oddsOk(ask, cfg)) &&
+            (!cfg.timeEnabled || timeOk(secondsLeft, cfg)) &&
+            (!cfg.cushionEnabled || cushionOk(btc, strike, cfg, side))
+
+    /** The order once the rules pass: as many contracts as size and cash allow, or null if none. */
+    fun buy(side: Side, ask: Milli, cfg: AutoConfig, cashCc: Cc): EntryDecision.Buy? {
+        val qty = size(cfg, ask, cashCc)
+        return if (qty <= 0) null else EntryDecision.Buy(side, qty, ask, fees.buyFee(qty, ask))
     }
 
     /**
@@ -146,13 +167,9 @@ class RuleEngine(private val fees: FeeModel) {
         } else {
             side = chooseSide(s, cfg) ?: return EntryDecision.Wait.SILENT
             ask = s.quote.ask(side) ?: return EntryDecision.Wait.SILENT
-            if (cfg.oddsEnabled && !oddsOk(ask, cfg)) return EntryDecision.Wait.SILENT
-            if (cfg.timeEnabled && !timeOk(s, cfg)) return EntryDecision.Wait.SILENT
-            if (cfg.cushionEnabled && !cushionOk(s, cfg, side)) return EntryDecision.Wait.SILENT
+            if (!entryPasses(side, ask, s.secondsLeft, s.btc ?: Double.NaN, s.strike, cfg)) return EntryDecision.Wait.SILENT
         }
-        val qty = size(cfg, ask, cashCc)
-        if (qty <= 0) return wait(explain) { "Not enough cash" }
-        return EntryDecision.Buy(side, qty, ask, fees.buyFee(qty, ask))
+        return buy(side, ask, cfg, cashCc) ?: wait(explain) { "Not enough cash" }
     }
 
     private inline fun wait(explain: Boolean, reason: () -> String) =
@@ -184,19 +201,19 @@ class RuleEngine(private val fees: FeeModel) {
      * Exit rules, checked in order: stop loss, gap exit, take profit. All sell at the bid.
      * The gap exit needs a BTC price; without one it holds.
      */
-    fun evaluateExit(pos: OpenPosition, s: MarketSnapshot, cfg: AutoConfig): ExitDecision {
-        if (pos.contracts <= 0) return ExitDecision.Hold
-        val bid = s.quote.bid(pos.side) ?: return ExitDecision.Hold
-        val pnl = markToBid(pos, bid)
+    fun evaluateExit(pos: OpenPosition, s: MarketSnapshot, cfg: AutoConfig): ExitDecision =
+        evaluateExit(pos, s.quote.bid(pos.side) ?: -1, s.btc ?: Double.NaN, s.strike, cfg)
+
+    /** Same rules on plain values: [bid] -1 = no bid, [btc] NaN = no price. */
+    fun evaluateExit(pos: OpenPosition, bid: Milli, btc: Double, strike: Double, cfg: AutoConfig): ExitDecision {
+        if (pos.contracts <= 0 || bid < 0) return ExitDecision.Hold
         val fee = fees.sellFee(pos.contracts, bid)
+        val pnl = pos.contracts.toLong() * bid * CC_PER_MILLI - fee - pos.costCc
         if (cfg.stopLossEnabled && pnl <= -cfg.stopLossCc) return ExitDecision.Sell(ExitReason.STOP_LOSS, bid, fee, pnl)
-        if (cfg.gapEnabled) {
-            val btc = s.btc
-            if (btc != null) {
-                // Distance on our side of the line: positive = still winning.
-                val lead = if (pos.side == Side.UP) btc - s.strike else s.strike - btc
-                if (lead <= cfg.gapUsd) return ExitDecision.Sell(ExitReason.GAP, bid, fee, pnl)
-            }
+        if (cfg.gapEnabled && !btc.isNaN()) {
+            // Distance on our side of the line: positive = still winning.
+            val lead = if (pos.side == Side.UP) btc - strike else strike - btc
+            if (lead <= cfg.gapUsd) return ExitDecision.Sell(ExitReason.GAP, bid, fee, pnl)
         }
         if (cfg.takeProfitEnabled && pnl >= cfg.takeProfitCc) return ExitDecision.Sell(ExitReason.TAKE_PROFIT, bid, fee, pnl)
         return ExitDecision.Hold

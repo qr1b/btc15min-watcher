@@ -28,6 +28,12 @@ class Notifier(private val ctx: Context) {
             },
         )
         nm.createNotificationChannel(
+            NotificationChannel(CH_DOWNLOAD, "History downloads", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Progress while backtest history downloads"
+                setShowBadge(false)
+            },
+        )
+        nm.createNotificationChannel(
             NotificationChannel(CH_TRADES, "Trades", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Auto buys and sells"
             },
@@ -63,6 +69,21 @@ class Notifier(private val ctx: Context) {
 
     fun updateStatus(text: String) = post(STATUS_ID, status(text))
 
+    fun download(stage: String, done: Int, total: Int): Notification = NotificationCompat.Builder(ctx, CH_DOWNLOAD)
+        .setSmallIcon(R.drawable.ic_stat)
+        .setContentTitle("Downloading backtest history")
+        .setContentText(if (total > 0) "$stage  ·  $done of $total" else stage)
+        .setProgress(total, done, total <= 0)
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setSilent(true)
+        .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .setContentIntent(open())
+        .build()
+
+    fun updateDownload(stage: String, done: Int, total: Int) = post(DOWNLOAD_ID, download(stage, done, total))
+
     fun trade(title: String, text: String) = post(ids.incrementAndGet(), simple(CH_TRADES, title, text))
 
     fun settlement(title: String, text: String) = post(ids.incrementAndGet(), simple(CH_SETTLE, title, text))
@@ -86,6 +107,8 @@ class Notifier(private val ctx: Context) {
         const val CH_STATUS = "status"
         const val CH_TRADES = "trades"
         const val CH_SETTLE = "settlements"
+        const val CH_DOWNLOAD = "downloads"
         const val STATUS_ID = 1
+        const val DOWNLOAD_ID = 2
     }
 }

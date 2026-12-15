@@ -7,6 +7,7 @@ import app.paper15.core.net.CoinbaseApi
 import app.paper15.core.net.Http
 import app.paper15.core.net.KalshiApi
 import app.paper15.data.AppDb
+import app.paper15.data.HistoryDownloads
 import app.paper15.data.RoomHistoryCache
 import app.paper15.data.SettingsStore
 import app.paper15.live.Notifier
@@ -22,6 +23,7 @@ class AppContainer(ctx: Context) {
     val core = TradingCore(db, settings, kalshi, coinbase, notifier)
     val historyCache = RoomHistoryCache(db)
     val history = HistoryLoader(kalshi, coinbase, historyCache)
+    val downloads = HistoryDownloads(ctx.applicationContext, history)
 }
 
 class Paper15App : Application() {

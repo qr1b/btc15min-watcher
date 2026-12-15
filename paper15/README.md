@@ -89,7 +89,16 @@ candlesticks (`GET /markets/candlesticks`, which include yes bid and yes ask; No
 1-minute BTC-USD candles for the cushion rule. Everything is cached in Room so re-runs are instant.
 
 Replay uses the **same** `RuleEngine`, fill model, fee model and ledger math as the live bot
-(`core/src/main/kotlin/app/paper15/core`), settling on Kalshi's real result. Ranges: 1/3/7/30 days or a custom date range.
+(`core/src/main/kotlin/app/paper15/core`), settling on Kalshi's real result. Ranges: 1, 7, 30 or 90 days, 1 year, or a custom
+date range (history goes back to December 2025).
+
+**A year of history.** Kalshi moves markets settled more than about two months ago into a separate
+historical archive (`/historical/...`), which only serves candles one market per request. Each candle request
+costs 50 of a 600-point rate budget, so the first download of a full year (about 35,000 markets) takes roughly
+1.5–2 hours. It is paced to Kalshi's budget, runs in a foreground service (type `dataSync`) with a progress
+notification and time estimate so it keeps going if you leave the app, fetches newest markets first, and saves
+each market as it arrives: stopping and restarting picks up where it left off. After that, a year loads from
+the on-device cache in seconds.
 Results: trades, win rate, net profit, ROI, max drawdown, average win and loss, break-even win rate for the
 average entry price (entry price + fee per contract), equity curve and trade list.
 
@@ -104,13 +113,21 @@ Each row shows both results, and rows that made money on both (with 30+ training
 tagged **Held up**. You can rank by the test result, but that re-uses the test days for choosing, so prefer
 settings that do well on both.
 
-**Speed.** History is downloaded once and kept in Room, so only new markets are fetched on later runs.
-Kalshi candles and Coinbase prices download side by side, a few requests at a time, paced to Kalshi's
-request budget (a rate-limited request is retried after the wait Kalshi reports). The replay builds each
-market's snapshots once and shares them across the whole grid, skips minutes before the time rule allows
-an entry, and checks rules without building the explanation text the Auto screen shows. On a 4-core
-machine, 30 days (2,849 markets) × 7,000 settings went from 191 s to about 5 s with identical results.
-`./gradlew :core:run --args="bench 30"` measures it (and caches history in `core/build/history-cache.json`).
+**Speed.** History is downloaded once and kept in Room, so only new markets are fetched later.
+Recent Kalshi candles come in batches, archived ones one market at a time, alongside the Coinbase prices, all
+paced to each API's limits. The optimizer:
+
+- stores bars as flat arrays of numbers (a year is about half a million bars),
+- works out each bar's entry signal once per set of entry rules and shares it across every exit setting
+  (stop loss, gap exit) that uses those rules,
+- replays only markets with a signal, starting from the first signal, since nothing can happen before an entry,
+- computes the Kalshi fee with exact integer arithmetic (checked against the decimal formula for every price),
+- and keeps only summary numbers for each of the thousands of rows, not their trade lists.
+
+A plain reference replay (every bar, full rule check) is kept in the code. A randomized test and the bench
+command check that the fast replay matches it trade for trade. On a 4-core machine with the JIT warm, 7,000 settings
+take about 1.4 s on 30 days (originally 191 s) and about 3 s on 75 days. `./gradlew :core:run --args="bench 30"`
+measures it on real data and caches the history in `core/build/history-cache.json`.
 
 **Limitations** (also shown in the app): one decision per minute at candle-close quotes, so moves
 inside a minute are missed, including a gap through a stop level. That is why the average stopped loss below is larger than

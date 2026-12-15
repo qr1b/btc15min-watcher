@@ -12,12 +12,46 @@ data class HistBar(
     val btc: Double?,
 )
 
-/** A settled KXBTC15M market with its minute-by-minute history. */
-data class HistMarket(
+/**
+ * A settled KXBTC15M market with its minute-by-minute history. The bars are stored as
+ * primitive arrays (no value = -1 for prices, NaN for BTC): a year is half a million
+ * bars, and objects per bar would cost several times the memory.
+ */
+class HistMarket(
     val ticker: String,
     val openTs: Long,
     val closeTs: Long,
     val strike: Double,
     val result: Side,
-    val bars: List<HistBar>,
-)
+    val ts: LongArray,
+    val bid: IntArray,
+    val ask: IntArray,
+    val btcClose: DoubleArray,
+) {
+    val size: Int get() = ts.size
+
+    /** Bars as objects, for tests and small tools; the replay reads the arrays. */
+    val bars: List<HistBar>
+        get() = List(size) { i -> HistBar(ts[i], bid[i].takeIf { it >= 0 }, ask[i].takeIf { it >= 0 }, btcClose[i].takeUnless { it.isNaN() }) }
+
+    fun copy(
+        ticker: String = this.ticker,
+        openTs: Long = this.openTs,
+        closeTs: Long = this.closeTs,
+        strike: Double = this.strike,
+        result: Side = this.result,
+        bars: List<HistBar> = this.bars,
+    ) = HistMarket(ticker, openTs, closeTs, strike, result, bars)
+
+    companion object {
+        const val NONE = -1
+
+        operator fun invoke(ticker: String, openTs: Long, closeTs: Long, strike: Double, result: Side, bars: List<HistBar>) = HistMarket(
+            ticker, openTs, closeTs, strike, result,
+            LongArray(bars.size) { bars[it].endTs },
+            IntArray(bars.size) { bars[it].yesBid ?: NONE },
+            IntArray(bars.size) { bars[it].yesAsk ?: NONE },
+            DoubleArray(bars.size) { bars[it].btc ?: Double.NaN },
+        )
+    }
+}

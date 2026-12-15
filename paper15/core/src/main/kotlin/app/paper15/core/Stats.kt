@@ -36,46 +36,76 @@ data class TradeStats(
 
     companion object {
         fun of(input: List<ClosedTrade>, startingCashCc: Cc): TradeStats {
-            val ts = input.sortedBy { it.closedAtSec }
-            val wins = ts.filter { it.pnlCc > 0 }
-            val losses = ts.filter { it.pnlCc <= 0 }
-            var cum = 0L
-            var peak = 0L
-            var dd = 0L
-            val curve = ArrayList<Pair<Long, Cc>>(ts.size)
-            for (t in ts) {
-                cum += t.pnlCc
-                peak = maxOf(peak, cum)
-                dd = maxOf(dd, peak - cum)
-                curve += t.closedAtSec to cum
-            }
-            var streak = 0
-            for (t in ts.asReversed()) {
-                val w = t.pnlCc > 0
-                if (streak == 0) streak = if (w) 1 else -1
-                else if (w && streak > 0) streak++
-                else if (!w && streak < 0) streak--
-                else break
-            }
-            val contracts = ts.sumOf { it.contracts.toLong() }
-            val avgEntry = if (contracts == 0L) 0.0 else ts.sumOf { it.entryPrice.toLong() * it.contracts } / contracts.toDouble() / 1000.0
-            val avgFeePer = if (contracts == 0L) 0.0 else ts.sumOf { it.entryFeeCc } / contracts.toDouble() / CC_PER_DOLLAR
-            return TradeStats(
-                trades = ts.size,
-                wins = wins.size,
-                losses = losses.size,
-                netCc = cum,
-                avgWinCc = if (wins.isEmpty()) 0 else wins.sumOf { it.pnlCc } / wins.size,
-                avgLossCc = if (losses.isEmpty()) 0 else losses.sumOf { it.pnlCc } / losses.size,
-                bestCc = ts.maxOfOrNull { it.pnlCc } ?: 0,
-                worstCc = ts.minOfOrNull { it.pnlCc } ?: 0,
-                roi = if (startingCashCc == 0L) 0.0 else cum.toDouble() / startingCashCc,
-                streak = streak,
-                maxDrawdownCc = dd,
-                avgEntry = avgEntry,
-                breakEvenWinRate = if (contracts == 0L) 0.0 else avgEntry + avgFeePer,
-                curve = curve,
-            )
+            val acc = StatsAccumulator(keepCurve = true)
+            for (t in input.sortedBy { it.closedAtSec }) acc.add(t.closedAtSec, t.pnlCc, t.contracts, t.entryPrice, t.entryFeeCc)
+            return acc.build(startingCashCc)
         }
+    }
+}
+
+/**
+ * Builds [TradeStats] one trade at a time, in close order, without keeping the trades.
+ * The optimizer uses it so thousands of runs don't each hold a trade list.
+ */
+class StatsAccumulator(private val keepCurve: Boolean) {
+    private var n = 0
+    private var wins = 0
+    private var sumWin = 0L
+    private var sumLoss = 0L
+    private var best = Long.MIN_VALUE
+    private var worst = Long.MAX_VALUE
+    private var cum = 0L
+    private var peak = 0L
+    private var dd = 0L
+    private var streak = 0
+    private var contracts = 0L
+    private var entryValue = 0L
+    private var entryFees = 0L
+    private var lastTs = Long.MIN_VALUE
+    private val curve = ArrayList<Pair<Long, Cc>>()
+
+    /** False if trades arrived out of time order (the caller then needs [TradeStats.of]). */
+    var inOrder = true
+        private set
+
+    fun add(closedAtSec: Long, pnlCc: Cc, qty: Int, entryPrice: Milli, entryFeeCc: Cc) {
+        if (closedAtSec < lastTs) inOrder = false
+        lastTs = closedAtSec
+        n++
+        val win = pnlCc > 0
+        if (win) { wins++; sumWin += pnlCc } else sumLoss += pnlCc
+        best = maxOf(best, pnlCc)
+        worst = minOf(worst, pnlCc)
+        cum += pnlCc
+        peak = maxOf(peak, cum)
+        dd = maxOf(dd, peak - cum)
+        // The run of wins or losses ending at the latest trade.
+        streak = if (win) (if (streak > 0) streak + 1 else 1) else (if (streak < 0) streak - 1 else -1)
+        contracts += qty
+        entryValue += entryPrice.toLong() * qty
+        entryFees += entryFeeCc
+        if (keepCurve) curve += closedAtSec to cum
+    }
+
+    fun build(startingCashCc: Cc): TradeStats {
+        val losses = n - wins
+        val avgEntry = if (contracts == 0L) 0.0 else entryValue / contracts.toDouble() / 1000.0
+        val avgFeePer = if (contracts == 0L) 0.0 else entryFees / contracts.toDouble() / CC_PER_DOLLAR
+        return TradeStats(
+            trades = n,
+            wins = wins,
+            losses = losses,
+            netCc = cum,
+            avgWinCc = if (wins == 0) 0 else sumWin / wins,
+            avgLossCc = if (losses == 0) 0 else sumLoss / losses,
+            bestCc = if (n == 0) 0 else best,
+            worstCc = if (n == 0) 0 else worst,
+            roi = if (startingCashCc == 0L) 0.0 else cum.toDouble() / startingCashCc,
+            streak = streak,
+            maxDrawdownCc = dd,
+            avgEntry = avgEntry,
+            breakEvenWinRate = if (contracts == 0L) 0.0 else avgEntry + avgFeePer,
+            curve = if (keepCurve) curve else emptyList(),
+        )
     }
 }

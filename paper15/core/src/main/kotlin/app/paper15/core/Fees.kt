@@ -38,11 +38,44 @@ data class FeeModel(
     /** Fee charged on a taker SELL of [contracts] at [price]. */
     fun sellFee(contracts: Int, price: Milli): Cc = charged(contracts.toLong() * price * CC_PER_MILLI, contracts, price)
 
+    /** The multiplier as an exact fraction num / den, for integer fee math. */
+    private val multNum: Long
+    private val multDen: Long
+
+    init {
+        val m = multiplier.stripTrailingZeros()
+        val exact = runCatching {
+            if (m.scale() <= 0) m.toBigIntegerExact().longValueExact() to 1L
+            else m.unscaledValue().longValueExact() to BigDecimal.TEN.pow(m.scale()).longValueExact()
+        }.getOrNull()
+        multNum = exact?.first ?: -1
+        multDen = exact?.second ?: -1
+    }
+
+    /**
+     * Trade fee in micro-dollars, rounded up: the model fee is
+     * M x 0.07 x C x (p/1000) x (1 - p/1000) dollars = M x 7 x C x p x (1000 - p) / 100 micro-dollars,
+     * so the ceiling can be taken exactly on integers. Falls back to BigDecimal if a
+     * product would overflow (absurd sizes) or the multiplier has no small exact fraction.
+     */
+    fun tradeFeeMicro(contracts: Int, price: Milli): Long {
+        if (contracts <= 0) return 0
+        if (multNum >= 0 && price in 0..1000) {
+            try {
+                val num = Math.multiplyExact(Math.multiplyExact(7L * price * (1000 - price), contracts.toLong()), multNum)
+                val den = Math.multiplyExact(100L, multDen)
+                return (num + den - 1) / den
+            } catch (_: ArithmeticException) {
+                // fall through
+            }
+        }
+        return modelFeeDollars(contracts, price).movePointRight(6).setScale(0, RoundingMode.CEILING).toLong()
+    }
+
     private fun charged(revenueCc: Long, contracts: Int, price: Milli): Cc {
         if (contracts <= 0) return 0
         // Work in micro-dollars ($0.000001): 1 cc = 100 micro.
-        val tradeFeeMicro = modelFeeDollars(contracts, price).movePointRight(6).setScale(0, RoundingMode.CEILING).toLong()
-        return chargedFromMicro(revenueCc * 100, tradeFeeMicro, precisionCc * 100) / 100
+        return chargedFromMicro(revenueCc * 100, tradeFeeMicro(contracts, price), precisionCc * 100) / 100
     }
 
     companion object {
