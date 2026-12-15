@@ -18,7 +18,21 @@ android {
         versionName = "1.0"
     }
 
+    // One fixed key for every build (local and CI), so a new APK installs as an update
+    // instead of failing with "App not installed". It is a debug key for a sideloaded
+    // paper-trading app, so it is kept in the repo on purpose.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("signing/paper15-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
         }
