@@ -434,7 +434,8 @@ class TradingCore(
             if (System.currentTimeMillis() < liveCooldownUntil) return@withLock
         }
         val mine = lots.filter { it.live == live }
-        val entries = mine.count { it.auto }
+        // One entry per buy: a live lot split by a partial sale keeps its order id.
+        val entries = mine.filter { it.auto }.distinctBy { it.orderId ?: "#${it.id}" }.size
         val cash = if (live) minOf(cashCc(), settings.value.live.maxOrderCc) else cashCc()
         when (val e = engine.evaluateEntry(snap, cfg, entries, cash)) {
             is EntryDecision.Buy -> try {

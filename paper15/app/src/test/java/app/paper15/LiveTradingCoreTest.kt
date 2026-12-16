@@ -137,6 +137,7 @@ class LiveTradingCoreTest {
         assertEquals(20L * 600 * 10 + 20 * 70, open.single().costCc + sold.single().costCc)
         // 12 x 0.59 - 12 x 0.007 fee - 12/20 of the cost.
         assertEquals(12L * 590 * 10 - 12 * 70 - sold.single().costCc, sold.single().pnlCc)
+        assertEquals(open.single().orderId, sold.single().orderId) // still one entry for max-entries
     }
 
     @Test fun `the order limit and daily loss limit refuse before anything is sent`() = runBlocking {

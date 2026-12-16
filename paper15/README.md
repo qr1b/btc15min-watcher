@@ -48,6 +48,7 @@ Settings → Live trading sends the same trades to your Kalshi account instead o
 - **Orders** are immediate-or-cancel limit orders at the ask (buy) or bid (sell) the app is showing, so nothing ever rests on the book. Partial fills are recorded as what filled; sells are reduce-only, so they can only close what you hold. Fill prices and fees are read back from Kalshi's fills.
 - **Limits.** *Max per order* (default $10, fee included) applies to manual and auto orders. *Daily loss limit* (default $25): once closed live trades lose that much since midnight, live buys are refused and Auto switches itself off.
 - **Lost answers.** If an order's response is lost (timeout), the app looks the order up by its client id instead of sending it again. If it can't find it, it says so and asks you to check the Kalshi app.
+- **Same Auto options.** Live Auto runs the exact rules on the Auto tab (odds, time, cushion, size, max entries, side, every exit, stop after a loss). The only difference is the per-order cap; the Auto tab warns when your size is above it.
 - **Exits keep working.** Auto stop loss, gap, last-minute and take-profit exits keep managing live auto positions even if you switch back to paper.
 - **Settlement** of live positions uses Kalshi's official result only (no Coinbase provisional settle). Stats has a Paper / Live switch once you have live trades. Resetting the paper account never deletes live records.
 

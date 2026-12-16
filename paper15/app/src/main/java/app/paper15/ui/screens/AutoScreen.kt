@@ -133,6 +133,10 @@ fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(bottom = Space.s),
             )
+            Note("Same rules as paper: every option on this tab, including Stop after a loss, applies to live trades.")
+            liveCapWarning(settings.auto, settings.live.maxOrderCc)?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = P.palette.down, modifier = Modifier.padding(bottom = Space.s))
+            }
         }
         live.lastBotAction?.let { Note("Last action: $it") }
         Hairline()
@@ -280,4 +284,23 @@ private fun CheckRow(name: String, ok: Boolean, detail: String) {
         Text(if (ok) "Pass" else "Wait", style = MaterialTheme.typography.labelMedium, color = if (ok) accent else muted)
     }
     Hairline()
+}
+
+/**
+ * The one way a live auto trade can differ from paper: the per-order cap from Settings.
+ * Says so when the Auto size is bigger than the cap allows.
+ */
+internal fun liveCapWarning(a: app.paper15.core.AutoConfig, capCc: Long): String? {
+    val m = app.paper15.core.Fmt::money
+    return when (a.sizeMode) {
+        app.paper15.core.SizeMode.DOLLARS ->
+            if (a.sizeDollarsCc > capCc) "Your size is ${m(a.sizeDollarsCc, false)} but live orders are capped at ${m(capCc, false)}, " +
+                "so live buys will be smaller than paper. Raise Max per order in Settings to match." else null
+        app.paper15.core.SizeMode.CONTRACTS -> {
+            // Worst case inside a typical range: a contract costs its price plus at most $0.0175 fee.
+            val most = a.oddsMax.coerceIn(1, 999).let { capCc / (it * 10L + 175) }
+            if (a.sizeContracts > most) "${a.sizeContracts} contracts at up to ${app.paper15.core.Fmt.pct(a.oddsMax)} can cost more than the " +
+                "${m(capCc, false)} live cap, so live buys may be smaller than paper. Raise Max per order in Settings to match." else null
+        }
+    }
 }
