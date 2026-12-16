@@ -437,7 +437,7 @@ private fun Modifier.fillMaxHeight6() = this.then(Modifier.height(6.dp))
  * for the current price, scaled so the marker stays on the track.
  */
 @Composable
-fun DistanceTrack(distance: Double?, cushion: Double?, modifier: Modifier = Modifier, centerLabel: String = "Price to beat") {
+fun DistanceTrack(distance: Double?, cushion: Double?, modifier: Modifier = Modifier, centerLabel: String = "Price to beat", showScale: Boolean = true) {
     val pal = P.palette
     val scale = maxOf(100.0, kotlin.math.abs(distance ?: 0.0) * 1.25, (cushion ?: 0.0) * 1.5)
     val mark = if (distance == null) null else if (distance >= 0) pal.up else pal.down
@@ -459,11 +459,11 @@ fun DistanceTrack(distance: Double?, cushion: Double?, modifier: Modifier = Modi
         }
         Row(Modifier.fillMaxWidth()) {
             val st = MaterialTheme.typography.labelSmall
-            Text("-$${scale.toLong()}", style = st, color = pal.muted)
+            if (showScale) Text("-$${scale.toLong()}", style = st, color = pal.muted)
             Spacer(Modifier.weight(1f))
             Text(centerLabel, style = st, color = pal.muted)
             Spacer(Modifier.weight(1f))
-            Text("+$${scale.toLong()}", style = st, color = pal.muted)
+            if (showScale) Text("+$${scale.toLong()}", style = st, color = pal.muted)
         }
     }
 }

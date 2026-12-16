@@ -1,6 +1,5 @@
 package app.paper15.ui.screens
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,22 +18,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.paper15.R
 import app.paper15.core.FeeModel
 import app.paper15.core.Fmt
 import app.paper15.core.Ledger
@@ -47,16 +42,15 @@ import app.paper15.data.TradeStatus
 import app.paper15.live.LiveState
 import app.paper15.ui.MainViewModel
 import app.paper15.ui.components.Chips
+import app.paper15.ui.components.Disclosure
 import app.paper15.ui.components.DistanceTrack
 import app.paper15.ui.components.Hairline
 import app.paper15.ui.components.LineChart
-import app.paper15.ui.components.ProbabilityBar
 import app.paper15.ui.components.KeyValue
 import app.paper15.ui.components.Note
 import app.paper15.ui.components.NumberField
 import app.paper15.ui.components.QuietButton
 import app.paper15.ui.components.SectionLabel
-import app.paper15.ui.components.Segmented
 import app.paper15.ui.components.SideButton
 import app.paper15.ui.components.Tag
 import app.paper15.ui.components.TickingText
@@ -82,93 +76,79 @@ fun MarketScreen(vm: MainViewModel) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Space.m),
     ) {
-        // Header: live state + cash, then the question and its 15-minute window
+        // Header: live state, the 15-minute window, cash
         Row(Modifier.fillMaxWidth().padding(top = Space.m), verticalAlignment = Alignment.CenterVertically) {
             LiveDot(s)
             Spacer(Modifier.width(Space.s))
             Text(
                 when {
                     m == null -> "Connecting"
-                    s.quoteFresh -> "Live"
-                    else -> "Reconnecting"
+                    !s.quoteFresh -> "Reconnecting"
+                    else -> "${TIME.format(Instant.ofEpochSecond(m.openTs))} – ${TIME.format(Instant.ofEpochSecond(m.closeTs))}"
                 },
                 style = MaterialTheme.typography.labelMedium, color = P.palette.muted, modifier = Modifier.weight(1f),
             )
             Text("Cash ", style = MaterialTheme.typography.labelMedium, color = P.palette.muted)
             Text(Fmt.money(cash), style = MaterialTheme.typography.labelLarge)
         }
-        Spacer(Modifier.height(Space.m))
-        Text(m?.title ?: "BTC price up or down in next 15 mins", style = MaterialTheme.typography.titleLarge)
-        Text(
-            m?.let { "${TIME.format(Instant.ofEpochSecond(it.openTs))} - ${TIME.format(Instant.ofEpochSecond(it.closeTs))}  ·  ${it.ticker}" } ?: "KXBTC15M",
-            style = MaterialTheme.typography.bodySmall, color = P.palette.muted,
-        )
 
-        // Countdown
-        Spacer(Modifier.height(Space.l))
-        Text(
-            if (m == null) "--:--" else Fmt.countdown(left),
-            style = MaterialTheme.typography.displayLarge,
-            color = if (m != null && left <= 60) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            if (m == null) (s.error ?: "Loading market") else "until close",
-            style = MaterialTheme.typography.bodySmall, color = P.palette.muted,
-        )
-        if (m != null) {
-            Spacer(Modifier.height(Space.s))
-            ProgressLine(fraction = 1f - left / 900f)
-        }
-
-        // Odds
-        SectionLabel("Odds")
-        Row(Modifier.fillMaxWidth()) {
-            OddsColumn("Up", "Yes", s.quote.yesAsk, s.quote.yesBid, true, Modifier.weight(1f))
-            Box(Modifier.width(1.dp).height(88.dp).background(P.palette.hairline))
-            OddsColumn("Down", "No", s.quote.noAsk, s.quote.noBid, false, Modifier.weight(1f).padding(start = Space.m))
-        }
-        Spacer(Modifier.height(Space.m))
-        ProbabilityBar(s.quote.mid(Side.UP)?.let { it / 10.0 }, Modifier.fillMaxWidth())
-        if (!s.quoteFresh && m != null) Note("Order book not updated for a few seconds; trading paused until it refreshes.")
-        Spacer(Modifier.height(Space.m))
-        LineChart(
-            s.upHistory.map { it.second }, Modifier.fillMaxWidth().height(96.dp),
-            baseline = 50.0, color = MaterialTheme.colorScheme.primary, range = 0.0..100.0,
-            label = { "${it.toInt()}%" }, empty = "Up odds chart fills in as prices stream",
-        )
-        Text("Up odds since you opened this market", style = MaterialTheme.typography.labelSmall, color = P.palette.muted)
-
-        // BTC vs price to beat
-        SectionLabel("Bitcoin")
+        // Hero: time left, and where BTC stands against the price to beat
         val strike = m?.strike
         val dist = if (s.btc != null && strike != null) s.btc!! - strike else null
+        Spacer(Modifier.height(Space.l))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                TickingText(Fmt.usd(s.btc), s.btc, MaterialTheme.typography.headlineMedium)
-                Text("Coinbase BTC-USD (proxy)", style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
-            }
-            Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    dist?.let { "${Fmt.signedUsd(it)} ${if (it >= 0) "above" else "below"}" } ?: "--",
-                    style = MaterialTheme.typography.titleMedium,
+                    if (m == null) "--:--" else Fmt.countdown(left),
+                    style = MaterialTheme.typography.displayLarge,
+                    color = if (m != null && left <= 60) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    if (m == null) (s.error ?: "Loading market") else "left to trade",
+                    style = MaterialTheme.typography.bodySmall, color = P.palette.muted,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 2.dp)) {
+                Text(
+                    dist?.let { Fmt.signedUsd(it) } ?: "--",
+                    style = MaterialTheme.typography.headlineSmall,
                     color = when {
                         dist == null -> P.palette.muted
                         dist >= 0 -> P.palette.up
                         else -> P.palette.down
                     },
                 )
-                Text("vs price to beat", style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
+                Text(
+                    dist?.let { if (it >= 0) "above price to beat" else "below price to beat" } ?: "vs price to beat",
+                    style = MaterialTheme.typography.bodySmall, color = P.palette.muted,
+                )
             }
         }
         Spacer(Modifier.height(Space.m))
         DistanceTrack(
             dist, settings.auto.cushionUsd.takeIf { settings.auto.cushionEnabled }, Modifier.fillMaxWidth(),
-            centerLabel = "Beat ${Fmt.usd(strike)}",
+            centerLabel = "Beat ${Fmt.usd(strike)}", showScale = false,
         )
+        Row(Modifier.fillMaxWidth().padding(top = Space.xs)) {
+            Text("BTC ", style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
+            TickingText(Fmt.usd(s.btc), s.btc, MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.weight(1f))
+            Text("Coinbase, a proxy for BRTI", style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
+        }
 
-        // Ticket
+        // Odds and the order ticket, one block
         SectionLabel("Trade")
         Ticket(vm, s, cash, settings.feePrecisionCc)
+        if (!s.quoteFresh && m != null) Note("Order book not updated for a few seconds; trading paused until it refreshes.")
+
+        // Up odds over time: a quiet strip, no axis labels
+        Spacer(Modifier.height(Space.l))
+        Text("Up odds since you opened this market", style = MaterialTheme.typography.labelSmall, color = P.palette.muted)
+        LineChart(
+            s.upHistory.map { it.second }, Modifier.fillMaxWidth().height(64.dp),
+            baseline = 50.0, color = MaterialTheme.colorScheme.primary, range = 0.0..100.0,
+            empty = "Fills in as prices stream",
+        )
 
         // Positions in this market
         val here = trades.filter { it.ticker == m?.ticker && it.isOpen }
@@ -194,9 +174,12 @@ fun MarketScreen(vm: MainViewModel) {
             }
         }
 
-        // Rules
-        SectionLabel("Settlement rule")
-        RulesBlock(m?.rulesPrimary, m?.rulesSecondary)
+        // Everything you read once: settlement, fills and fees, the ticker
+        if (here.isEmpty() && waiting.isEmpty()) {
+            Spacer(Modifier.height(Space.l))
+            Hairline()
+        }
+        RulesBlock(m?.ticker, m?.rulesPrimary, m?.rulesSecondary)
         Spacer(Modifier.height(Space.xl))
     }
 }
@@ -212,27 +195,6 @@ private fun LiveDot(s: LiveState) {
 }
 
 @Composable
-private fun ProgressLine(fraction: Float) {
-    Box(Modifier.fillMaxWidth().height(2.dp).background(P.palette.hairline)) {
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(2.dp).background(MaterialTheme.colorScheme.primary))
-    }
-}
-
-@Composable
-private fun OddsColumn(name: String, kalshi: String, ask: Int?, bid: Int?, up: Boolean, modifier: Modifier) {
-    val c = if (up) P.palette.up else P.palette.down
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(name, style = MaterialTheme.typography.titleSmall, color = c)
-            Spacer(Modifier.width(6.dp))
-            Text(kalshi, style = MaterialTheme.typography.labelSmall, color = P.palette.muted)
-        }
-        TickingText(Fmt.pct(ask), ask?.toDouble(), MaterialTheme.typography.displaySmall)
-        Text("Bid ${Fmt.pct(bid)}  ·  Ask ${Fmt.pct(ask)}", style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
-    }
-}
-
-@Composable
 private fun Ticket(vm: MainViewModel, s: LiveState, cash: Long, precision: Long) {
     var byDollars by rememberSaveable { mutableStateOf(true) }
     var dollars by rememberSaveable { mutableStateOf(25.0) }
@@ -240,51 +202,67 @@ private fun Ticket(vm: MainViewModel, s: LiveState, cash: Long, precision: Long)
     val fees: FeeModel = s.fees.copy(precisionCc = precision)
     val engine = RuleEngine(fees)
     val tradable = s.market != null && s.quoteFresh && s.secondsLeft > 0
+    val pal = P.palette
 
+    // Amount: the field and presets share one line; the unit flips from the caption row.
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Segmented(listOf(true, false), byDollars, { if (it) "Dollars" else "Contracts" }, { byDollars = it }, Modifier.weight(1f))
-        Spacer(Modifier.width(Space.m))
-        if (byDollars) {
-            NumberField(dollars, { dollars = it }, Modifier.weight(1f), prefix = "$", decimals = 2)
-        } else {
-            NumberField(contracts, { contracts = it }, Modifier.weight(1f), suffix = " ct")
-        }
+        Text(if (byDollars) "Amount" else "Contracts", style = MaterialTheme.typography.labelMedium, color = pal.muted, modifier = Modifier.weight(1f))
+        Text(
+            if (byDollars) "Use contracts" else "Use dollars",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { byDollars = !byDollars }.padding(horizontal = 4.dp, vertical = 4.dp),
+        )
     }
     Spacer(Modifier.height(Space.s))
-    val presets = listOf(10.0, 25.0, 50.0, 100.0)
-    Chips(
-        presets, { if (byDollars) "$${it.toInt()}" else "${it.toInt()} ct" },
-        if (byDollars) dollars else contracts,
-        { if (byDollars) dollars = it else contracts = it }, Modifier.fillMaxWidth(),
-    )
-    Spacer(Modifier.height(Space.m))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (byDollars) {
+            NumberField(dollars, { dollars = it }, Modifier.weight(1.5f), prefix = "$", decimals = 2)
+        } else {
+            NumberField(contracts, { contracts = it }, Modifier.weight(1.5f), suffix = " ct")
+        }
+        Spacer(Modifier.width(Space.s))
+        Chips(
+            listOf(10.0, 25.0, 50.0, 100.0), { if (byDollars) "$${it.toInt()}" else "${it.toInt()}" },
+            if (byDollars) dollars else contracts,
+            { if (byDollars) dollars = it else contracts = it }, Modifier.weight(4f),
+        )
+    }
+    Spacer(Modifier.height(Space.l))
 
     fun qty(side: Side): Int {
         val ask = s.quote.ask(side) ?: return 0
         return if (byDollars) engine.contractsFor(minOf(Units.dollarsToCc(dollars), cash), ask) else contracts.toInt()
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+    // One column per side: its price, then its button and what the buy costs.
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
         for (side in Side.entries) {
             val ask = s.quote.ask(side)
+            val bid = s.quote.bid(side)
             val n = qty(side)
             val fee = if (ask != null) fees.buyFee(n, ask) else 0
             val cost = if (ask != null) Ledger.buyCost(n, ask, fee) else 0
+            val c = if (side == Side.UP) pal.up else pal.down
             Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(side.label, style = MaterialTheme.typography.titleSmall, color = c, modifier = Modifier.weight(1f))
+                    Text("Bid ${Fmt.pct(bid)}", style = MaterialTheme.typography.labelMedium, color = pal.muted)
+                }
+                TickingText(Fmt.pct(ask), ask?.toDouble(), MaterialTheme.typography.displaySmall)
+                Spacer(Modifier.height(Space.s))
                 SideButton(
-                    "Buy ${side.label} ${Fmt.pct(ask)}", side == Side.UP,
+                    "Buy ${side.label}", side == Side.UP,
                     enabled = tradable && ask != null && n > 0 && cost <= cash,
                     onClick = { vm.buy(side, n) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
                     if (ask == null || n == 0) " \n " else "${"%,d".format(n)} ct · ${Fmt.money(cost)}\nincl. ${Fmt.money(fee, exact = true)} fee",
-                    style = MaterialTheme.typography.bodySmall, color = P.palette.muted,
+                    style = MaterialTheme.typography.bodySmall, color = pal.muted,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
         }
     }
-    Note("Buys fill at the ask, sells at the bid, after Kalshi's taker fee.")
 }
 
 @Composable
@@ -319,33 +297,24 @@ private fun PositionRow(side: Side, lots: List<TradeEntity>, s: LiveState, onSel
 }
 
 @Composable
-private fun RulesBlock(primary: String?, secondary: String?) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    val rot by animateFloatAsState(if (open) 180f else 0f, label = "chev")
-    Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "Resolves Up if the BRTI 60-second average at close is at least the price to beat.",
-                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
-            )
-            Icon(painterResource(R.drawable.ic_expand), null, tint = P.palette.muted, modifier = Modifier.size(20.dp).rotate(rot))
-        }
-        if (open) {
-            if (!primary.isNullOrBlank()) Text(primary, style = MaterialTheme.typography.bodySmall)
-            if (!secondary.isNullOrBlank()) {
-                Spacer(Modifier.height(Space.s))
-                Text(secondary, style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
-            }
+private fun RulesBlock(ticker: String?, primary: String?, secondary: String?) {
+    Disclosure("How this market settles") {
+        Text(
+            "Resolves Up if the BRTI 60-second average at close is at least the price to beat.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(Space.s))
+        if (!primary.isNullOrBlank()) Text(primary, style = MaterialTheme.typography.bodySmall)
+        if (!secondary.isNullOrBlank()) {
             Spacer(Modifier.height(Space.s))
-            Note(
-                "Paper 15 settles on Kalshi's official result. If none is published 45 s after close, it settles " +
-                    "provisionally from the Coinbase 60-second average (a proxy for BRTI) and corrects itself when Kalshi publishes.",
-            )
+            Text(secondary, style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
         }
-        Hairline()
+        Note(
+            "Paper 15 settles on Kalshi's official result. If none is published 45 s after close, it settles " +
+                "provisionally from the Coinbase 60-second average (a proxy for BRTI) and corrects itself when Kalshi publishes.",
+        )
+        Note("Buys fill at the ask, sells at the bid. Kalshi taker fee 0.07 × C × P × (1 − P), no settlement fee.")
+        if (ticker != null) Note("Market $ticker")
     }
+    Hairline()
 }
-
