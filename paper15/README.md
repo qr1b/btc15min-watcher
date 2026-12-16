@@ -2,7 +2,7 @@
 
 A native Android app (Kotlin, Jetpack Compose, Material 3, Room) that **paper trades** Kalshi's
 Bitcoin 15-minute up/down markets (series `KXBTC15M`, "BTC price up or down in next 15 mins").
-No real money and no Kalshi login: it reads only Kalshi's public, unauthenticated market data.
+By default there is no real money and no Kalshi login: it reads only Kalshi's public, unauthenticated market data. Live trading on your own Kalshi account is optional and off until you turn it on (see [Live trading](#live-trading)).
 
 | Market | Auto | Stats | Backtest |
 |---|---|---|---|
@@ -37,6 +37,21 @@ Android can still pause apps to save battery, so:
    After a reboot (or an app update) it restarts by itself if it was on.
 
 You get a notification for every auto buy, auto sell, and settlement. You can turn them off in **Settings**.
+
+## Live trading
+
+Settings → Live trading sends the same trades to your Kalshi account instead of the paper account: buys and sells on the Market tab, and every Auto entry and exit. The rules, sizing and stop-after-a-loss work exactly as on paper.
+
+- **Exchange.** *Demo* is Kalshi's practice exchange with play money (make an account at demo.kalshi.co). *Real money* is your real account. Keys only work on the exchange that made them; switching exchange turns live trading off.
+- **API key.** On Kalshi: Account settings → API keys → Create. Paste the key ID and the whole private key file. Both RSA and Ed25519 keys work. The key is checked with a signed balance request before it is saved, then kept encrypted with an Android Keystore key; it is never sent anywhere, only used to sign requests to Kalshi.
+- **Turning it on** needs a working key and a confirmation. The Market header then shows a *Live* tag and your Kalshi balance; Auto shows that it trades real money.
+- **Orders** are immediate-or-cancel limit orders at the ask (buy) or bid (sell) the app is showing, so nothing ever rests on the book. Partial fills are recorded as what filled; sells are reduce-only, so they can only close what you hold. Fill prices and fees are read back from Kalshi's fills.
+- **Limits.** *Max per order* (default $10, fee included) applies to manual and auto orders. *Daily loss limit* (default $25): once closed live trades lose that much since midnight, live buys are refused and Auto switches itself off.
+- **Lost answers.** If an order's response is lost (timeout), the app looks the order up by its client id instead of sending it again. If it can't find it, it says so and asks you to check the Kalshi app.
+- **Exits keep working.** Auto stop loss, gap, last-minute and take-profit exits keep managing live auto positions even if you switch back to paper.
+- **Settlement** of live positions uses Kalshi's official result only (no Coinbase provisional settle). Stats has a Paper / Live switch once you have live trades. Resetting the paper account never deletes live records.
+
+Not checked against the real exchange: this build was tested against a fake Kalshi server, not real orders. Start on Demo.
 
 ## How prices, fees and settlement are modeled
 

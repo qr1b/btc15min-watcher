@@ -549,3 +549,32 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
         modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(P.palette.raised).padding(Space.m),
     ) { content() }
 }
+
+/** Plain text input in the same outlined style as [NumberField]. [mono] for keys and ids. */
+@Composable
+fun TextInput(
+    value: String,
+    onValue: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    minLines: Int = 1,
+    mono: Boolean = false,
+) {
+    val outline = MaterialTheme.colorScheme.outline
+    val style = MaterialTheme.typography.bodyMedium.copy(
+        color = MaterialTheme.colorScheme.onSurface,
+        fontFamily = if (mono) androidx.compose.ui.text.font.FontFamily.Monospace else null,
+        fontSize = if (mono) androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp) else MaterialTheme.typography.bodyMedium.fontSize,
+    )
+    Box(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).border(1.dp, outline, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        if (value.isEmpty()) Text(placeholder, style = style, color = P.palette.muted)
+        BasicTextField(
+            value = value, onValueChange = onValue, textStyle = style, minLines = minLines, singleLine = minLines == 1,
+            maxLines = if (minLines == 1) 1 else 8,
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}

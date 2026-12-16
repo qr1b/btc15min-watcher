@@ -15,7 +15,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -41,7 +43,7 @@ class Pacer(private val intervalMs: Long) {
     }
 }
 
-/** Small JSON-over-HTTP helper. Public endpoints only; nothing is ever authenticated. */
+/** Small JSON-over-HTTP helper. Signed calls for live trading go through [send]. */
 class Http(
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -78,6 +80,30 @@ class Http(
         }
     }
 }
+
+/**
+ * One request with no automatic retry: order placement must never be sent twice by
+ * accident. [headers] are added as-is (used for Kalshi's signature headers).
+ */
+suspend fun Http.send(method: String, url: String, headers: Map<String, String>, jsonBody: String? = null): JsonElement =
+    withContext(Dispatchers.IO) {
+        val body = jsonBody?.toRequestBody("application/json".toMediaType())
+        val b = Request.Builder().url(url).header("Accept", "application/json").header("User-Agent", "Paper15/1.0")
+        headers.forEach { (k, v) -> b.header(k, v) }
+        b.method(method, body ?: if (method == "POST" || method == "PUT") "".toRequestBody(null) else null)
+        client.newCall(b.build()).execute().use { r ->
+            val text = r.body.string()
+            if (!r.isSuccessful) throw HttpException(r.code, kalshiError(text) ?: "HTTP ${r.code}", retryAfterMs(r))
+            if (text.isBlank()) JsonObject(emptyMap()) else Json { ignoreUnknownKeys = true }.parseToJsonElement(text)
+        }
+    }
+
+/** Kalshi's error body: {"error":{"code":..,"message":..}} or {"code":..,"message":..}. */
+private fun kalshiError(text: String): String? = runCatching {
+    val o = Json.parseToJsonElement(text).obj() ?: return null
+    val e = o.o("error") ?: o
+    listOfNotNull(e.str("message"), e.str("details")?.takeIf { it.isNotBlank() }).joinToString(": ").ifBlank { e.str("code") }
+}.getOrNull()
 
 private fun retryAfterMs(r: okhttp3.Response): Long? {
     val sec = r.header("Retry-After")?.trim()?.toDoubleOrNull() ?: r.header("x-ratelimit-reset")?.trim()?.toDoubleOrNull() ?: return null

@@ -1,7 +1,10 @@
 package app.paper15.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
@@ -47,9 +50,18 @@ data class TradeEntity(
     val pnlCc: Long? = null,
     /** "yes"/"no" for settled rows. */
     val result: String? = null,
+    /** A real-money lot on Kalshi (false: the paper account). */
+    @ColumnInfo(defaultValue = "0") val live: Boolean = false,
+    /**
+     * Exact cost for live lots, whose fills can be at several prices: then
+     * [entryPrice] is only the rounded average. Null for paper lots.
+     */
+    val costOverrideCc: Long? = null,
+    /** Kalshi order id of the buy, for live lots. */
+    val orderId: String? = null,
 ) {
     val sideEnum: Side get() = Side.valueOf(side)
-    val costCc: Cc get() = contracts.toLong() * entryPrice * CC_PER_MILLI + entryFeeCc
+    val costCc: Cc get() = costOverrideCc ?: (contracts.toLong() * entryPrice * CC_PER_MILLI + entryFeeCc)
     val isOpen: Boolean get() = status == TradeStatus.OPEN
 }
 
@@ -78,6 +90,9 @@ interface TradeDao {
 
     @Query("DELETE FROM trades")
     suspend fun clear()
+
+    @Query("DELETE FROM trades WHERE live = 0")
+    suspend fun clearPaper()
 }
 
 // ---- Backtest cache ----
@@ -151,7 +166,7 @@ interface CacheDao {
 
 @Database(
     entities = [TradeEntity::class, HistMarketEntity::class, KalshiBarEntity::class, BtcMinuteEntity::class, MetaEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class AppDb : RoomDatabase() {
@@ -159,6 +174,15 @@ abstract class AppDb : RoomDatabase() {
     abstract fun cache(): CacheDao
 
     companion object {
-        fun create(ctx: Context): AppDb = Room.databaseBuilder(ctx, AppDb::class.java, "paper15.db").build()
+        fun create(ctx: Context): AppDb = Room.databaseBuilder(ctx, AppDb::class.java, "paper15.db").addMigrations(M1_2).build()
+
+        /** Adds the live-trading columns; every existing row is a paper lot. */
+        val M1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE trades ADD COLUMN live INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE trades ADD COLUMN costOverrideCc INTEGER")
+                db.execSQL("ALTER TABLE trades ADD COLUMN orderId TEXT")
+            }
+        }
     }
 }

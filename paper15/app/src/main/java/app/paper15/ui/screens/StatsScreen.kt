@@ -14,7 +14,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -34,6 +36,7 @@ import app.paper15.ui.components.NavRow
 import app.paper15.ui.components.Note
 import app.paper15.ui.components.ScreenTitle
 import app.paper15.ui.components.SectionLabel
+import app.paper15.ui.components.Segmented
 import app.paper15.ui.components.Tag
 import app.paper15.ui.components.pnlColor
 import app.paper15.ui.theme.P
@@ -48,7 +51,11 @@ private val WHEN = DateTimeFormatter.ofPattern("MMM d, h:mm a").withZone(ZoneId.
 fun StatsScreen(vm: MainViewModel, openBacktest: () -> Unit) {
     val trades by vm.trades.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val stats = remember(trades, settings.startingCashCc) { TradeStats.of(TradingCore.closedTrades(trades), settings.startingCashCc) }
+    val hasLive = remember(trades) { trades.any { it.live } }
+    var showLive by remember(settings.live.enabled) { mutableStateOf(settings.live.enabled) }
+    val mine = remember(trades, showLive, hasLive) { trades.filter { it.live == (showLive && hasLive) } }
+    val liveView = showLive && hasLive
+    val stats = remember(mine, settings.startingCashCc) { TradeStats.of(TradingCore.closedTrades(mine), settings.startingCashCc) }
     val pal = P.palette
     val on = MaterialTheme.colorScheme.onSurface
     fun col(cc: Cc) = pnlColor(cc, pal.up, pal.down, on)
@@ -56,10 +63,15 @@ fun StatsScreen(vm: MainViewModel, openBacktest: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = Space.m)) {
         item {
             ScreenTitle("Stats")
+            if (hasLive) {
+                Segmented(listOf(false, true), liveView, { if (it) "Live" else "Paper" }, { showLive = it }, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(Space.m))
+            }
             Text("Net P&L", style = MaterialTheme.typography.labelMedium, color = pal.muted)
             Text(Fmt.signedMoney(stats.netCc), style = MaterialTheme.typography.displayMedium, color = col(stats.netCc))
             Text(
-                "ROI ${"%.2f".format(stats.roi * 100)}% on ${Fmt.money(settings.startingCashCc)}  ·  ${stats.trades} closed trades",
+                if (liveView) "${stats.trades} closed live trades on Kalshi"
+                else "ROI ${"%.2f".format(stats.roi * 100)}% on ${Fmt.money(settings.startingCashCc)}  ·  ${stats.trades} closed trades",
                 style = MaterialTheme.typography.bodySmall, color = pal.muted,
             )
             Spacer(Modifier.height(Space.m))
@@ -82,9 +94,9 @@ fun StatsScreen(vm: MainViewModel, openBacktest: () -> Unit) {
             )
             NavRow("Backtest and optimize", "Test rules on past settled markets", openBacktest)
             SectionLabel("History")
-            if (trades.isEmpty()) Note("No trades yet. Buy from the Market tab or switch on the auto bot.")
+            if (mine.isEmpty()) Note("No trades yet. Buy from the Market tab or switch on the auto bot.")
         }
-        items(trades, key = { it.id }) { t -> TradeRow(t) }
+        items(mine, key = { it.id }) { t -> TradeRow(t) }
         item { Spacer(Modifier.height(Space.xl)) }
     }
 }
@@ -98,6 +110,10 @@ private fun TradeRow(t: TradeEntity) {
             Tag(side.label, if (side == app.paper15.core.Side.UP) pal.up else pal.down)
             Spacer(Modifier.width(6.dp))
             Tag(if (t.auto) "Auto" else "Manual", if (t.auto) MaterialTheme.colorScheme.primary else pal.muted)
+            if (t.live) {
+                Spacer(Modifier.width(6.dp))
+                Tag("Live", MaterialTheme.colorScheme.primary)
+            }
             Spacer(Modifier.width(Space.s))
             Text(t.ticker.removePrefix("KXBTC15M-"), style = MaterialTheme.typography.labelMedium, color = pal.muted, modifier = Modifier.weight(1f))
             val p = t.pnlCc

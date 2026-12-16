@@ -23,6 +23,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,10 +37,16 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.paper15.Paper15App
 import app.paper15.core.CC_PER_DOLLAR
 import app.paper15.core.FeeModel
+import app.paper15.core.Fmt
+import app.paper15.core.net.KalshiEnv
 import app.paper15.core.Units
 import app.paper15.data.ThemeMode
 import app.paper15.ui.MainViewModel
+import app.paper15.ui.components.AccentButton
 import app.paper15.ui.components.AppSwitch
+import app.paper15.ui.components.Disclosure
+import app.paper15.ui.components.SwitchRow
+import app.paper15.ui.components.TextInput
 import app.paper15.ui.components.Hairline
 import app.paper15.ui.components.KeyValue
 import app.paper15.ui.components.Note
@@ -101,6 +109,8 @@ fun SettingsScreen(vm: MainViewModel, requestNotifications: () -> Unit) {
         Spacer(Modifier.height(Space.s))
         QuietButton("Reset account", { confirmReset = true }, Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.error)
 
+        LiveTradingSection(vm)
+
         SectionLabel("Fees")
         Segmented(
             listOf(FeeModel.PRECISION_DIRECT, FeeModel.PRECISION_CENT), s.feePrecisionCc,
@@ -144,4 +154,114 @@ fun SettingsScreen(vm: MainViewModel, requestNotifications: () -> Unit) {
 private fun Toggle(title: String, subtitle: String, value: Boolean, onChange: (Boolean) -> Unit) {
     app.paper15.ui.components.SwitchRow(title, value, onChange, subtitle = subtitle)
     Hairline()
+}
+
+/**
+ * Real-money trading. Turning it on needs a tested API key for the chosen exchange and
+ * a confirmation; switching exchange turns it off again.
+ */
+@Composable
+private fun LiveTradingSection(vm: MainViewModel) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val live by vm.live.collectAsStateWithLifecycle()
+    val keys by vm.keyVersion.collectAsStateWithLifecycle()
+    val l = s.live
+    val keyId = remember(keys, l.env) { vm.keyId(l.env) }
+    var confirm by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    if (confirm) {
+        val real = l.env == KalshiEnv.PROD
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(if (real) "Trade with real money?" else "Trade on the Kalshi demo?") },
+            text = {
+                Text(
+                    "Buys and sells on the Market tab, and every Auto trade, will be placed on your Kalshi " +
+                        "${if (real) "account with real money" else "demo account"}. Each order is capped at " +
+                        "${Fmt.money(l.maxOrderCc)} and buying stops for the day after ${Fmt.money(l.dailyLossCapCc)} of losses. " +
+                        "Paper positions stay in the paper account.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirm = false; vm.setLive(true) }) {
+                    Text("Trade live", color = if (real) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+        )
+    }
+
+    SectionLabel("Live trading")
+    Note("Trade your own Kalshi account by hand and with Auto, using the same rules as paper. Off unless you turn it on.")
+    SwitchRow(
+        "Trade live", l.enabled,
+        { on -> if (!on) vm.setLive(false) else if (keyId == null) vm.toast("Add and test an API key first") else confirm = true },
+        subtitle = when {
+            !l.enabled -> "Off. Market and Auto use the paper account."
+            live.liveError != null -> live.liveError
+            else -> "On  ·  ${l.env.label}  ·  balance ${live.liveBalanceCc?.let { Fmt.money(it) } ?: "loading"}"
+        },
+    )
+    Hairline()
+    Spacer(Modifier.height(Space.s))
+    Text("Exchange", style = MaterialTheme.typography.titleSmall)
+    Spacer(Modifier.height(Space.s))
+    Segmented(KalshiEnv.entries, l.env, { it.label }, { vm.setLiveEnv(it) }, Modifier.fillMaxWidth())
+    Note(
+        if (l.env == KalshiEnv.DEMO) "Kalshi's practice exchange with play money. Make a demo account at demo.kalshi.co and try it here first."
+        else "Your real Kalshi account. Orders spend real money.",
+    )
+
+    if (keyId != null) {
+        KeyValue("API key", "…" + keyId.takeLast(8))
+        QuietButton("Remove key", { vm.removeKey(l.env) }, Modifier.fillMaxWidth(), color = P.palette.muted)
+    } else {
+        var id by remember(l.env) { mutableStateOf("") }
+        var pem by remember(l.env) { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        var err by remember(l.env) { mutableStateOf<String?>(null) }
+        Disclosure("Add an API key", initiallyOpen = true) {
+            Note(
+                "On ${if (l.env == KalshiEnv.DEMO) "demo.kalshi.co" else "kalshi.com"}: Account settings, API keys, Create. " +
+                    "Copy the key ID, then open the private key file it downloads and paste all of its text below. " +
+                    "The key is stored encrypted on this phone and only used to sign requests to Kalshi.",
+            )
+            TextInput(id, { id = it.trim() }, "Key ID", mono = true)
+            Spacer(Modifier.height(Space.s))
+            TextInput(pem, { pem = it }, "-----BEGIN PRIVATE KEY-----", minLines = 4, mono = true)
+            err?.let { Note(it) }
+            Spacer(Modifier.height(Space.s))
+            AccentButton(
+                if (busy) "Checking with Kalshi…" else "Save and test",
+                {
+                    busy = true
+                    scope.launch {
+                        err = vm.saveKey(l.env, id, pem)
+                        busy = false
+                    }
+                },
+                Modifier.fillMaxWidth(), enabled = !busy && id.isNotBlank() && pem.isNotBlank(),
+            )
+        }
+        Hairline()
+    }
+
+    LimitRow("Max per order", "Fee included, manual and auto", l.maxOrderCc) { v -> vm.updateLive { it.copy(maxOrderCc = v) } }
+    LimitRow("Daily loss limit", "Live buying and Auto stop for the day", l.dailyLossCapCc) { v -> vm.updateLive { it.copy(dailyLossCapCc = v) } }
+    Note(
+        "Live orders are limit orders at the current ask (buy) or bid (sell) that fill right away or cancel, so nothing " +
+            "rests on the book. Fills, fees and settlement come from Kalshi; sells can only close what you hold.",
+    )
+}
+
+@Composable
+private fun LimitRow(title: String, subtitle: String, cc: Long, onSet: (Long) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = Space.s)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
+        }
+        NumberField(cc / CC_PER_DOLLAR.toDouble(), { onSet(Units.dollarsToCc(it)) }, Modifier.width(120.dp), prefix = "$", decimals = 2, min = 1.0)
+    }
 }

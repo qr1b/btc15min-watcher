@@ -88,8 +88,18 @@ fun MarketScreen(vm: MainViewModel) {
                 },
                 style = MaterialTheme.typography.labelMedium, color = P.palette.muted, modifier = Modifier.weight(1f),
             )
-            Text("Cash ", style = MaterialTheme.typography.labelMedium, color = P.palette.muted)
-            Text(Fmt.money(cash), style = MaterialTheme.typography.labelLarge)
+            if (settings.live.enabled) {
+                Tag(if (settings.live.env == app.paper15.core.net.KalshiEnv.PROD) "Live" else "Live demo", MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(Space.s))
+                if (s.liveError != null) {
+                    Text("Kalshi unreachable", style = MaterialTheme.typography.labelMedium, color = P.palette.down)
+                } else {
+                    Text(s.liveBalanceCc?.let { Fmt.money(it) } ?: "--", style = MaterialTheme.typography.labelLarge)
+                }
+            } else {
+                Text("Cash ", style = MaterialTheme.typography.labelMedium, color = P.palette.muted)
+                Text(Fmt.money(cash), style = MaterialTheme.typography.labelLarge)
+            }
         }
 
         // Hero: time left, and where BTC stands against the price to beat
@@ -140,6 +150,12 @@ fun MarketScreen(vm: MainViewModel) {
         SectionLabel("Trade")
         Ticket(vm, s, cash, settings.feePrecisionCc)
         if (!s.quoteFresh && m != null) Note("Order book not updated for a few seconds; trading paused until it refreshes.")
+        if (settings.live.enabled) {
+            Note(
+                (if (settings.live.env == app.paper15.core.net.KalshiEnv.PROD) "Real money. " else "Kalshi demo account. ") +
+                    "Orders fill at the shown price or cancel; up to ${Fmt.money(settings.live.maxOrderCc)} each.",
+            )
+        }
 
         // Up odds over time: a quiet strip, no axis labels
         Spacer(Modifier.height(Space.l))
@@ -151,7 +167,7 @@ fun MarketScreen(vm: MainViewModel) {
         )
 
         // Positions in this market
-        val here = trades.filter { it.ticker == m?.ticker && it.isOpen }
+        val here = trades.filter { it.ticker == m?.ticker && it.isOpen && it.live == settings.live.enabled }
         if (here.isNotEmpty()) {
             SectionLabel("Position")
             for (side in Side.entries) {
@@ -278,6 +294,10 @@ private fun PositionRow(side: Side, lots: List<TradeEntity>, s: LiveState, onSel
             Tag(side.label, if (side == Side.UP) pal.up else pal.down)
             Spacer(Modifier.width(Space.s))
             if (lots.any { it.auto }) Tag("Auto", MaterialTheme.colorScheme.primary)
+            if (lots.any { it.live }) {
+                Spacer(Modifier.width(Space.s))
+                Tag("Live", MaterialTheme.colorScheme.primary)
+            }
             Spacer(Modifier.weight(1f))
             TickingText(
                 pnl?.let { Fmt.signedMoney(it) } ?: "--", pnl?.toDouble(), MaterialTheme.typography.titleLarge,

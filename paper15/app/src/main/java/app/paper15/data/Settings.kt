@@ -8,6 +8,7 @@ import app.paper15.core.Cc
 import app.paper15.core.FeeModel
 import app.paper15.core.SideMode
 import app.paper15.core.SizeMode
+import app.paper15.core.net.KalshiEnv
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +25,21 @@ data class AppSettings(
     val notifyTrades: Boolean = true,
     val notifySettlements: Boolean = true,
     val batteryPromptShown: Boolean = false,
+    val live: LiveSettings = LiveSettings(),
+)
+
+/**
+ * Real-money trading on Kalshi. Off unless the user turns it on in Settings; while on,
+ * manual and auto trades go to Kalshi instead of the paper account. The limits apply
+ * to every live order, manual or auto.
+ */
+data class LiveSettings(
+    val enabled: Boolean = false,
+    val env: KalshiEnv = KalshiEnv.DEMO,
+    /** Most one order may cost, fee included. */
+    val maxOrderCc: Cc = 10 * CC_PER_DOLLAR,
+    /** Live buying stops for the day once closed live trades lose this much. */
+    val dailyLossCapCc: Cc = 25 * CC_PER_DOLLAR,
 )
 
 /** SharedPreferences-backed settings, exposed as a StateFlow for UI and service alike. */
@@ -53,6 +69,12 @@ class SettingsStore(ctx: Context) {
             notifyTrades = p.getBoolean("notifyTrades", d.notifyTrades),
             notifySettlements = p.getBoolean("notifySettlements", d.notifySettlements),
             batteryPromptShown = p.getBoolean("batteryPromptShown", false),
+            live = LiveSettings(
+                enabled = p.getBoolean("l.enabled", false),
+                env = enumOr(p.getString("l.env", null), KalshiEnv.DEMO),
+                maxOrderCc = p.getLong("l.maxOrderCc", d.live.maxOrderCc),
+                dailyLossCapCc = p.getLong("l.dailyLossCapCc", d.live.dailyLossCapCc),
+            ),
             auto = AutoConfig(
                 oddsEnabled = p.getBoolean("a.oddsEnabled", a.oddsEnabled),
                 oddsMin = p.getInt("a.oddsMin", a.oddsMin),
@@ -91,6 +113,10 @@ class SettingsStore(ctx: Context) {
             .putBoolean("notifyTrades", s.notifyTrades)
             .putBoolean("notifySettlements", s.notifySettlements)
             .putBoolean("batteryPromptShown", s.batteryPromptShown)
+            .putBoolean("l.enabled", s.live.enabled)
+            .putString("l.env", s.live.env.name)
+            .putLong("l.maxOrderCc", s.live.maxOrderCc)
+            .putLong("l.dailyLossCapCc", s.live.dailyLossCapCc)
             .putBoolean("a.oddsEnabled", a.oddsEnabled)
             .putInt("a.oddsMin", a.oddsMin)
             .putInt("a.oddsMax", a.oddsMax)

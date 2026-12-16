@@ -125,6 +125,15 @@ fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest
                 vm.setBot(on)
             }
         }
+        if (settings.live.enabled) {
+            Text(
+                (if (settings.live.env == app.paper15.core.net.KalshiEnv.PROD) "Trades real money on Kalshi" else "Trades on your Kalshi demo account") +
+                    "  ·  up to ${app.paper15.core.Fmt.money(settings.live.maxOrderCc)} an order  ·  stops at " +
+                    "-${app.paper15.core.Fmt.money(settings.live.dailyLossCapCc)} a day",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(bottom = Space.s),
+            )
+        }
         live.lastBotAction?.let { Note("Last action: $it") }
         Hairline()
 
