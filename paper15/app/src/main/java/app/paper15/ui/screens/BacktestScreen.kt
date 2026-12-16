@@ -74,6 +74,7 @@ fun describe(a: AutoConfig): String = buildList {
     if (a.gapEnabled) add("${Fmt.usd(a.gapUsd, 0)} gap exit")
     if (a.lateExitEnabled) add("sell if ${Fmt.usd(a.lateExitUsd, 0)} past with ${Fmt.countdown(a.lateExitSecondsLeft.toLong())} left")
     if (a.takeProfitEnabled) add("${Fmt.money(a.takeProfitCc)} target")
+    if (a.stopAfterLoss) add("stop after a loss")
 }.joinToString("  ·  ")
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -150,6 +151,9 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
                 SectionLabel("Result  ·  ${r.markets} markets")
                 Text(Fmt.signedMoney(s.netCc), style = MaterialTheme.typography.displaySmall, color = col(s.netCc))
                 Text("ROI ${"%.2f".format(s.roi * 100)}%  ·  ${s.trades} trades", style = MaterialTheme.typography.bodySmall, color = pal.muted)
+                r.stoppedAtTs?.let { ts ->
+                    Note("Stopped after the first loss, ${WHEN.format(Instant.ofEpochSecond(ts))}. Nothing after that was traded (Stop after a loss is on).")
+                }
                 Spacer(Modifier.height(Space.m))
                 LineChart(
                     listOf(0.0) + s.curve.map { it.second / CC_PER_DOLLAR.toDouble() }, Modifier.fillMaxWidth().height(160.dp),

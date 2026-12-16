@@ -122,7 +122,9 @@ class Optimizer(fees: FeeModel) {
         startingCashCc: Cc,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): List<OptimizerRow> {
-        val grid = spec.grid(base)
+        // "Stop after a loss" would end every row at its first loss and make the ranking
+        // meaningless, so the search scores every setting over the whole range.
+        val grid = spec.grid(base.copy(stopAfterLoss = false))
         val (train, test) = split(markets, spec.holdout)
         // Bars are flattened once and shared by every grid point.
         val trainP = Backtester.Prepared(train)

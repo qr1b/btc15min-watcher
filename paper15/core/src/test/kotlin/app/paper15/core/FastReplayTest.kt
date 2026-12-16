@@ -61,6 +61,19 @@ class FastReplayTest {
         var lateExits = 0
         var targets = 0
         val configs = bases.flatMap { spec.grid(it) + it.copy(timeEnabled = false, oddsEnabled = false) } + exitSpec.grid(bases[0])
+        // Stop after a loss: the fast replay must stop on the same trade, at the same time.
+        val stopping = spec.grid(bases[0]).take(60).map { it.copy(stopAfterLoss = true) } +
+            exitSpec.grid(bases[1]).take(60).map { it.copy(stopAfterLoss = true) }
+        var stops = 0
+        for (cfg in stopping) {
+            val (slow, stoppedAt) = ref.run(ms, cfg, 300 * CC_PER_DOLLAR)
+            val fast = bt.run(p, cfg, 300 * CC_PER_DOLLAR)
+            assertEquals("config $cfg", slow, fast.trades)
+            assertEquals("config $cfg", stoppedAt, fast.stoppedAtTs)
+            assertEquals(stoppedAt, bt.run(p, cfg, 300 * CC_PER_DOLLAR, keepTrades = false).stoppedAtTs)
+            if (stoppedAt != null) stops++
+        }
+        assertTrue("stops: $stops", stops > 60)
         assertTrue(configs.count { it.lateExitEnabled } > 100 && configs.count { it.takeProfitEnabled } > 100)
         for (cfg in configs) {
             val start = 300 * CC_PER_DOLLAR // small bankroll so "not enough cash" happens too

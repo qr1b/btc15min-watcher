@@ -21,8 +21,6 @@ data class AppSettings(
     val feePrecisionCc: Long = FeeModel.PRECISION_DIRECT,
     val auto: AutoConfig = AutoConfig(),
     val botEnabled: Boolean = false,
-    /** Turn the bot off as soon as one of its trades closes at a loss. */
-    val stopAfterLoss: Boolean = false,
     val notifyTrades: Boolean = true,
     val notifySettlements: Boolean = true,
     val batteryPromptShown: Boolean = false,
@@ -52,7 +50,6 @@ class SettingsStore(ctx: Context) {
             startingCashCc = p.getLong("startingCashCc", d.startingCashCc),
             feePrecisionCc = p.getLong("feePrecisionCc", d.feePrecisionCc),
             botEnabled = p.getBoolean("botEnabled", d.botEnabled),
-            stopAfterLoss = p.getBoolean("stopAfterLoss", d.stopAfterLoss),
             notifyTrades = p.getBoolean("notifyTrades", d.notifyTrades),
             notifySettlements = p.getBoolean("notifySettlements", d.notifySettlements),
             batteryPromptShown = p.getBoolean("batteryPromptShown", false),
@@ -78,6 +75,8 @@ class SettingsStore(ctx: Context) {
                 lateExitEnabled = p.getBoolean("a.lateExitEnabled", a.lateExitEnabled),
                 lateExitUsd = p.getFloat("a.lateExitUsd", a.lateExitUsd.toFloat()).toDouble(),
                 lateExitSecondsLeft = p.getInt("a.lateExitSecondsLeft", a.lateExitSecondsLeft),
+                // Older versions kept this outside the Auto rules, under "stopAfterLoss".
+                stopAfterLoss = p.getBoolean("a.stopAfterLoss", p.getBoolean("stopAfterLoss", a.stopAfterLoss)),
             ),
         )
     }
@@ -89,7 +88,6 @@ class SettingsStore(ctx: Context) {
             .putLong("startingCashCc", s.startingCashCc)
             .putLong("feePrecisionCc", s.feePrecisionCc)
             .putBoolean("botEnabled", s.botEnabled)
-            .putBoolean("stopAfterLoss", s.stopAfterLoss)
             .putBoolean("notifyTrades", s.notifyTrades)
             .putBoolean("notifySettlements", s.notifySettlements)
             .putBoolean("batteryPromptShown", s.batteryPromptShown)
@@ -114,6 +112,7 @@ class SettingsStore(ctx: Context) {
             .putBoolean("a.lateExitEnabled", a.lateExitEnabled)
             .putFloat("a.lateExitUsd", a.lateExitUsd.toFloat())
             .putInt("a.lateExitSecondsLeft", a.lateExitSecondsLeft)
+            .putBoolean("a.stopAfterLoss", a.stopAfterLoss)
             .apply()
     }
 

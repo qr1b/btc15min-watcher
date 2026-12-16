@@ -32,6 +32,11 @@ data class AutoConfig(
     val lateExitEnabled: Boolean = false,
     val lateExitUsd: Double = 10.0,
     val lateExitSecondsLeft: Int = 60,
+    /**
+     * Stop trading after the first losing auto trade: the live bot switches itself off,
+     * and a backtest makes no further entries or exits (open positions ride to settlement).
+     */
+    val stopAfterLoss: Boolean = false,
 )
 
 sealed interface EntryDecision {

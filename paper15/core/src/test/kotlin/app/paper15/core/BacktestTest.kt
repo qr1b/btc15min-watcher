@@ -137,6 +137,41 @@ class BacktestTest {
         assertEquals(null, Optimizer(fees).run(ms, spec.copy(holdout = 0.0), cfg, start).first().test)
     }
 
+    /** [m] moved to market slot [i] (15 minutes apart). */
+    private fun at(i: Int, m: HistMarket) = m.copy(
+        ticker = "${m.ticker}@$i", openTs = 1_000_000L + i * 900L, closeTs = 1_000_000L + i * 900L + 900,
+        bars = m.bars.map { it.copy(endTs = 1_000_000L + i * 900L + (it.endTs - m.openTs)) },
+    )
+
+    @Test fun `stop after a loss ends the backtest at the first losing settlement`() {
+        val ms = listOf(at(0, win), at(1, lose), at(2, win), at(3, win))
+        val all = bt.run(ms, cfg, start)
+        assertEquals(4, all.trades.size)
+        assertEquals(null, all.stoppedAtTs)
+        val r = bt.run(ms, cfg.copy(stopAfterLoss = true), start)
+        assertEquals(2, r.trades.size) // the win, then the loss; nothing after
+        assertEquals(ms[1].closeTs, r.stoppedAtTs)
+        assertTrue(r.trades.last().pnlCc < 0)
+    }
+
+    @Test fun `a losing stop-loss sale stops it at that minute`() {
+        val ms = listOf(at(0, lose), at(1, win))
+        val r = bt.run(ms, cfg.copy(stopAfterLoss = true, stopLossEnabled = true, stopLossCc = 20 * CC_PER_DOLLAR), start)
+        val t = r.trades.single()
+        assertEquals(ExitReason.STOP_LOSS, t.exitReason)
+        assertEquals(t.exitTs, r.stoppedAtTs)
+    }
+
+    @Test fun `the optimizer ignores stop after a loss`() = runBlocking {
+        val ms = listOf(at(0, win), at(1, lose), at(2, win), at(3, win))
+        val spec = OptimizerSpec(
+            oddsMinPct = Axis(85.0, 85.0, 1.0), oddsMaxPct = Axis(90.0, 90.0, 1.0), minutesLeft = Axis(4.0, 4.0, 1.0),
+            cushionUsd = Axis(40.0, 40.0, 1.0), searchStop = false, searchGap = false, holdout = 0.0,
+        )
+        val row = Optimizer(fees).run(ms, spec, cfg.copy(stopAfterLoss = true), start).single()
+        assertEquals(4, row.result.stats.trades)
+    }
+
     @Test fun `quote from candles derives No as one minus Yes`() {
         val q = Quote.fromYes(860, 870)
         assertEquals(140, q.noAsk) // 1 - yes bid

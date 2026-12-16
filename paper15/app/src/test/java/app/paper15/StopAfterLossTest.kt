@@ -48,7 +48,7 @@ class StopAfterLossTest {
     @Before fun setUp() {
         db = Room.inMemoryDatabaseBuilder(ctx, AppDb::class.java).allowMainThreadQueries().build()
         settings = SettingsStore(ctx)
-        settings.update { it.copy(botEnabled = true, stopAfterLoss = true) }
+        settings.update { it.copy(botEnabled = true, auto = it.auto.copy(stopAfterLoss = true)) }
     }
 
     @After fun tearDown() = db.close()
@@ -73,7 +73,7 @@ class StopAfterLossTest {
         core().settlePending(now)
         assertTrue("manual loss", settings.value.botEnabled)
 
-        settings.update { it.copy(stopAfterLoss = false) }
+        settings.update { it.copy(auto = it.auto.copy(stopAfterLoss = false)) }
         db.trades().insert(lot(Side.UP, auto = true).copy(ticker = "KXBTC15M-O"))
         core().settlePending(now)
         assertTrue("option off", settings.value.botEnabled)

@@ -244,9 +244,9 @@ fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest
         RuleRow(
             "Stop after a loss",
             "Turn Auto off as soon as one of its trades closes at a loss, sold or settled. You get a notification; turn it back on above.",
-            settings.stopAfterLoss, { v -> vm.updateSettings { it.copy(stopAfterLoss = v) } },
+            a.stopAfterLoss, { v -> vm.updateAuto { it.copy(stopAfterLoss = v) } },
         )
-        Note("Live bot only: backtests and the optimizer ignore this.")
+        Note("Backtests stop at the first loss too. The optimizer ignores it, so every setting is scored on the whole range.")
 
         SectionLabel("Research")
         NavRow("Backtest and optimize", "Replay these rules on settled markets", openBacktest)

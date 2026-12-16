@@ -327,7 +327,7 @@ class TradingCore(
      */
     private fun onAutoClosed(pnlCc: Cc, what: String) {
         val st = settings.value
-        if (pnlCc >= 0 || !st.stopAfterLoss || !st.botEnabled) return
+        if (pnlCc >= 0 || !st.auto.stopAfterLoss || !st.botEnabled) return
         settings.update { it.copy(botEnabled = false) }
         val msg = "$what: ${Fmt.signedMoney(pnlCc)}. Auto is off until you turn it back on."
         _state.update { it.copy(botStatus = "Off", lastBotAction = "Stopped after a loss. $msg") }

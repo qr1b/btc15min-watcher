@@ -41,6 +41,8 @@ data class BacktestResult(
     val trades: List<BtTrade>,
     val stats: TradeStats,
     val startingCashCc: Cc,
+    /** With "stop after a loss": when the first losing trade closed; nothing was traded after it. */
+    val stoppedAtTs: Long? = null,
 )
 
 /**
@@ -162,23 +164,29 @@ class Backtester(private val fees: FeeModel) {
         if (!keepTrades) {
             val acc = StatsAccumulator(keepCurve = false)
             val sink = TradeSink { t -> acc.add(t.exitTs, t.pnlCc, t.contracts, t.entryPrice, t.entryFeeCc) }
-            replay(p, cfg, startingCashCc, signals, sink)
+            val stopped = replay(p, cfg, startingCashCc, signals, sink)
             // Markets are replayed in close order, so trades close in order; if the data
             // ever had overlapping markets, fall back to the sorted calculation.
-            if (acc.inOrder) return BacktestResult(cfg, p.size, emptyList(), acc.build(startingCashCc), startingCashCc)
+            if (acc.inOrder) return BacktestResult(cfg, p.size, emptyList(), acc.build(startingCashCc), startingCashCc, stopped)
         }
         val trades = ArrayList<BtTrade>()
-        replay(p, cfg, startingCashCc, signals) { trades += it }
+        val stopped = replay(p, cfg, startingCashCc, signals) { trades += it }
         val closed = trades.map { ClosedTrade(it.exitTs, it.pnlCc, it.contracts, it.entryPrice, it.entryFeeCc) }
-        return BacktestResult(cfg, p.size, trades, TradeStats.of(closed, startingCashCc), startingCashCc)
+        return BacktestResult(cfg, p.size, trades, TradeStats.of(closed, startingCashCc), startingCashCc, stopped)
     }
 
     private fun interface TradeSink {
         fun accept(t: BtTrade)
     }
 
-    private fun replay(p: Prepared, cfg: AutoConfig, startingCashCc: Cc, signals: BitSet, out: TradeSink) {
+    /**
+     * Returns when trading stopped after a loss, if [AutoConfig.stopAfterLoss] is on. As
+     * in the live bot: a losing sale stops exits and entries at once (open positions ride
+     * to settlement), and a losing settlement stops everything after that market.
+     */
+    private fun replay(p: Prepared, cfg: AutoConfig, startingCashCc: Cc, signals: BitSet, out: TradeSink): Long? {
         var cash = startingCashCc
+        var stoppedAt: Long? = null
         val lots = ArrayList<Lot>()
         val sides = p.side[cfg.sideMode.ordinal]
         // Only markets with at least one entry signal can trade; jump from one to the next.
@@ -191,6 +199,7 @@ class Backtester(private val fees: FeeModel) {
             lots.clear()
             // Nothing happens before the first signal: no position is open yet.
             for (b in first until end) {
+                if (stoppedAt != null) break
                 // Exits: evaluated per side on the aggregated position, like the live bot.
                 if (lots.isNotEmpty()) {
                     for (side in Side.entries) {
@@ -200,11 +209,15 @@ class Backtester(private val fees: FeeModel) {
                         if (n == 0) continue
                         val d = engine.evaluateExit(OpenPosition(side, n, cost), p.bid(b, side), p.btc[b], m.strike, p.secLeft[b], cfg)
                         if (d is ExitDecision.Sell) {
-                            cash += closeLots(lots.filter { it.side == side }, d.price, d.fee, p.ts[b], d.reason, m.ticker, out)
+                            val sold = lots.filter { it.side == side }
+                            val proceeds = closeLots(sold, d.price, d.fee, p.ts[b], d.reason, m.ticker, out)
+                            cash += proceeds
                             lots.removeAll { it.side == side }
+                            if (cfg.stopAfterLoss && stoppedAt == null && proceeds < sold.sumOf { it.costCc }) stoppedAt = p.ts[b]
                         }
                     }
                 }
+                if (stoppedAt != null) break
                 if (entries < cfg.maxEntriesPerMarket && signals[b]) {
                     val side = if (sides[b].toInt() == 1) Side.UP else Side.DOWN
                     val e = engine.buy(side, p.ask(b, side), cfg, cash)
@@ -215,9 +228,11 @@ class Backtester(private val fees: FeeModel) {
                     }
                 }
             }
+            var settledPnl = 0L
             for (lot in lots) {
                 val payout = Settlement.payoutCc(lot.side, lot.contracts, m.result)
                 cash += payout
+                settledPnl += payout - lot.costCc
                 out.accept(
                     BtTrade(
                         m.ticker, lot.side, lot.contracts, lot.ts, lot.price, lot.fee, m.closeTs,
@@ -225,8 +240,11 @@ class Backtester(private val fees: FeeModel) {
                     ),
                 )
             }
+            if (cfg.stopAfterLoss && stoppedAt == null && lots.isNotEmpty() && settledPnl < 0) stoppedAt = m.closeTs
+            if (stoppedAt != null) return stoppedAt
             first = signals.nextSetBit(end)
         }
+        return null
     }
 
     /** Sells lots together at one price; the single exit fee is split pro rata. Returns proceeds. */
