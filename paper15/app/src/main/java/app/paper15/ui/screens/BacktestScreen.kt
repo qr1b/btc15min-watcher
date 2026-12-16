@@ -47,6 +47,9 @@ import app.paper15.core.backtest.OptimizerSpec
 import app.paper15.ui.MainViewModel
 import app.paper15.ui.components.AccentButton
 import app.paper15.ui.components.Cell
+import app.paper15.ui.components.Disclosure
+import app.paper15.ui.components.Panel
+import app.paper15.ui.components.SwitchRow
 import app.paper15.ui.components.Hairline
 import app.paper15.ui.components.LineChart
 import app.paper15.ui.components.MetricPair
@@ -68,7 +71,7 @@ private val WHEN = DateTimeFormatter.ofPattern("MMM d h:mm a").withZone(ZoneId.s
 
 fun describe(a: AutoConfig): String = buildList {
     add(if (a.oddsEnabled) "${Fmt.pct(a.oddsMin)}-${Fmt.pct(a.oddsMax)}" else "any odds")
-    add(if (a.timeEnabled) "<=${Fmt.countdown(a.maxSecondsLeft.toLong())}" else "any time")
+    add(if (a.timeEnabled) "last ${Fmt.countdown(a.maxSecondsLeft.toLong())}" else "any time")
     add(if (a.cushionEnabled) "${Fmt.usd(a.cushionUsd, 0)} cushion" else "no cushion")
     add(if (a.stopLossEnabled) "${Fmt.money(a.stopLossCc)} stop" else "no stop")
     if (a.gapEnabled) add("${Fmt.usd(a.gapUsd, 0)} gap exit")
@@ -111,12 +114,15 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
                 IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), "Back", Modifier.size(22.dp)) }
                 Text("Backtest", style = MaterialTheme.typography.headlineMedium)
             }
+            Disclosure("How backtests work") {
             Note(
                 "Replays settled KXBTC15M markets through the same rule engine, fills and fees as the live bot, settled on " +
                     "Kalshi's real result. Limits: decisions use 1-minute candle closes (moves inside a minute, including " +
                     "through a stop, are missed; fills assume enough size at the top of book), and the cushion uses Coinbase " +
                     "1-minute closes as a proxy for CF Benchmarks' BRTI.",
             )
+            }
+            Hairline()
 
             SectionLabel("Range")
             Segmented(RangeChoice.entries, ui.range, { it.label }, { r -> if (r == RangeChoice.CUSTOM) picking = true else bt.setRange(r) }, Modifier.fillMaxWidth())
@@ -126,19 +132,21 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
             Note("${ui.cachedMarkets} markets cached on this device. Cached data loads instantly.")
             if (ui.range == RangeChoice.D90 || ui.range == RangeChoice.Y1 || ui.range == RangeChoice.CUSTOM) {
                 Note(
-                    "Markets older than about two months come from Kalshi's archive, one market per request, so the first " +
-                        "download is slow: roughly 10 minutes per uncached month, about 2 hours for a full year. It keeps going " +
-                        "if you leave the app, and only happens once.",
+                    "First download of older months is slow (about 10 min per month, 2 h for a year). " +
+                        "It runs in the background and only happens once.",
                 )
             }
 
-            SectionLabel("Rules (from the Auto tab)")
+            SectionLabel("Rules from the Auto tab")
+            Panel {
             Text(describe(settings.auto), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(Space.xs))
             Text(
                 "Size ${if (settings.auto.sizeMode.name == "DOLLARS") Fmt.money(settings.auto.sizeDollarsCc) else "${settings.auto.sizeContracts} ct"}" +
                     "  ·  ${settings.auto.maxEntriesPerMarket} entry/market  ·  ${settings.auto.sideMode.label}  ·  start ${Fmt.money(settings.startingCashCc)}",
                 style = MaterialTheme.typography.bodySmall, color = pal.muted,
             )
+            }
             Spacer(Modifier.height(Space.m))
             AccentButton("Run backtest", { bt.runBacktest() }, Modifier.fillMaxWidth(), enabled = ui.loading == null && !ui.optimizing)
             if (!ui.optimizing) LoadingPanel(ui.loading, dl) { bt.cancel() }
@@ -168,7 +176,7 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
                 if (s.trades in 1 until OptimizerRow.MIN_TRADES) Note("Only ${s.trades} trades: too few to trust.")
                 SectionLabel("Trades")
             }
-            val list = r.trades.asReversed().let { if (showAllTrades) it else it.take(50) }
+            val list = r.trades.asReversed().let { if (showAllTrades) it else it.take(20) }
             itemsIndexed(list) { _, t ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Tag(t.side.label, if (t.side == Side.UP) pal.up else pal.down)
@@ -185,7 +193,7 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
                 }
                 Hairline()
             }
-            if (!showAllTrades && r.trades.size > 50) {
+            if (!showAllTrades && r.trades.size > 20) {
                 item { TextButton(onClick = { showAllTrades = true }) { Text("Show all ${r.trades.size} trades") } }
             }
         }
@@ -193,6 +201,7 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
         item {
             SectionLabel("Optimizer")
             Note("Tries many versions of your rules and ranks them. Size, side and entries come from the Auto tab.")
+            Spacer(Modifier.height(Space.s))
             Text("Search size", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(Space.s))
             Segmented(
@@ -200,15 +209,17 @@ fun BacktestScreen(bt: BacktestViewModel, vm: MainViewModel, onBack: () -> Unit)
             )
             Note(ui.searchSize?.blurb ?: "Custom ranges (set below).")
 
-            Spacer(Modifier.height(Space.s))
+            Spacer(Modifier.height(Space.m))
             Text("Exit rules to try", style = MaterialTheme.typography.titleSmall)
-            Note("Each one is tried at a few levels and also switched off.")
+            Text("Each is tried at a few levels and switched off.", style = MaterialTheme.typography.bodySmall, color = pal.muted)
+            Spacer(Modifier.height(Space.xs))
             SwitchLine("Stop loss", ui.spec.searchStop) { v -> bt.setSpec { it.copy(searchStop = v) } }
             SwitchLine("Gap exit", ui.spec.searchGap) { v -> bt.setSpec { it.copy(searchGap = v) } }
             SwitchLine("Last-minute exit", ui.spec.searchLateExit) { v -> bt.setSpec { it.copy(searchLateExit = v) } }
             SwitchLine("Take profit", ui.spec.searchTakeProfit) { v -> bt.setSpec { it.copy(searchTakeProfit = v) } }
 
             Spacer(Modifier.height(Space.s))
+            Hairline()
             SwitchLine("Check on unseen days", ui.spec.holdout > 0) { v -> bt.setSpec { it.copy(holdout = if (v) 0.3 else 0.0) } }
             Note(
                 if (ui.spec.holdout > 0) "Tunes on the first ${(100 - ui.spec.holdout * 100).toInt()}% of the dates, then tests on the last " +
@@ -297,18 +308,13 @@ private const val MAX_COMBOS = 50_000
 /** The detailed ranges, folded away: most people only need the presets above. */
 @Composable
 private fun CustomizeRanges(spec: OptimizerSpec, onChange: ((OptimizerSpec) -> OptimizerSpec) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Customize ranges", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-        Icon(
-            painterResource(R.drawable.ic_expand), if (open) "Hide" else "Show", tint = P.palette.muted,
-            modifier = Modifier.size(20.dp).rotate(if (open) 180f else 0f),
-        )
-    }
-    if (!open) return
+    Hairline()
+    Disclosure("Customize ranges") { CustomizeBody(spec, onChange) }
+    Hairline()
+}
+
+@Composable
+private fun CustomizeBody(spec: OptimizerSpec, onChange: ((OptimizerSpec) -> OptimizerSpec) -> Unit) {
     Note("From, to and step for each setting.")
     AxisEditor("Odds min %", spec.oddsMinPct) { a -> onChange { it.copy(oddsMinPct = a) } }
     AxisEditor("Odds max %", spec.oddsMaxPct) { a -> onChange { it.copy(oddsMaxPct = a) } }
@@ -343,10 +349,7 @@ private fun AxisEditor(label: String, a: Axis, onChange: (Axis) -> Unit) {
 
 @Composable
 private fun SwitchLine(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!value) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        app.paper15.ui.components.AppSwitch(value, onChange)
-    }
+    SwitchRow(text, value, onChange, strong = false)
 }
 
 /** Two lines per setting: the rules, then training and test outcomes side by side. */
@@ -359,17 +362,12 @@ private fun OptRow(rank: Int, row: OptimizerRow, onApply: () -> Unit) {
     val on = MaterialTheme.colorScheme.onSurface
     val dim = if (row.reliable) on else pal.muted
     Column(Modifier.fillMaxWidth().clickable(onClick = onApply).padding(vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("#$rank", style = MaterialTheme.typography.labelMedium, color = pal.muted, modifier = Modifier.width(36.dp))
-            Text(
-                "${Fmt.pct(c.oddsMin)}-${Fmt.pct(c.oddsMax)}  ·  <=${Fmt.countdown(c.maxSecondsLeft.toLong())}  ·  " +
-                    "cush ${if (c.cushionEnabled) "$" + c.cushionUsd.toLong() else "off"}  ·  " +
-                    "stop ${if (c.stopLossEnabled) "$" + c.stopLossCc / CC_PER_DOLLAR else "off"}  ·  " +
-                    "gap ${if (c.gapEnabled) "$" + c.gapUsd.toLong() else "off"}" +
-                    (if (c.lateExitEnabled) "  ·  last ${Fmt.countdown(c.lateExitSecondsLeft.toLong())} \$${c.lateExitUsd.toLong()} past" else "") +
-                    (if (c.takeProfitEnabled) "  ·  target ${Fmt.money(c.takeProfitCc)}" else ""),
-                style = MaterialTheme.typography.bodySmall, color = dim, modifier = Modifier.weight(1f),
-            )
+        Row(verticalAlignment = Alignment.Top) {
+            Text("#$rank", style = MaterialTheme.typography.labelMedium, color = pal.muted, modifier = Modifier.width(36.dp).padding(top = 2.dp))
+            Column(Modifier.weight(1f)) {
+                Text(entryLine(c), style = MaterialTheme.typography.bodyMedium, color = dim)
+                Text(exitLine(c), style = MaterialTheme.typography.bodySmall, color = pal.muted)
+            }
         }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.padding(start = 36.dp), verticalAlignment = Alignment.Top) {
@@ -387,6 +385,26 @@ private fun OptRow(rank: Int, row: OptimizerRow, onApply: () -> Unit) {
     }
     Hairline()
 }
+
+/** Entry rules in words: "80%-95% · last 4:00 · $20 cushion". */
+private fun entryLine(c: AutoConfig): String = buildList {
+    add("${Fmt.pct(c.oddsMin)}-${Fmt.pct(c.oddsMax)}")
+    add("last ${Fmt.countdown(c.maxSecondsLeft.toLong())}")
+    add(if (c.cushionEnabled) "${Fmt.usd(c.cushionUsd, 0)} cushion" else "no cushion")
+}.joinToString("  ·  ")
+
+private fun whole(cc: Cc) = if (cc % CC_PER_DOLLAR == 0L) "$" + cc / CC_PER_DOLLAR else Fmt.money(cc)
+
+/** Exit rules in words; only the ones that are on. */
+private fun exitLine(c: AutoConfig): String = buildList {
+    if (c.stopLossEnabled) add("stop ${whole(c.stopLossCc)}")
+    if (c.gapEnabled) add(if (c.gapUsd <= 0) "exit on cross" else "gap ${Fmt.usd(c.gapUsd, 0)}")
+    if (c.lateExitEnabled) {
+        val past = if (c.lateExitUsd <= 0) "losing" else "${Fmt.usd(c.lateExitUsd, 0)} behind"
+        add("sell if $past at ${Fmt.countdown(c.lateExitSecondsLeft.toLong())}")
+    }
+    if (c.takeProfitEnabled) add("target ${whole(c.takeProfitCc)}")
+}.joinToString("  ·  ").ifEmpty { "hold to settlement" }
 
 @Composable
 private fun OutcomeCell(label: String, net: Cc, detail: String, base: androidx.compose.ui.graphics.Color, modifier: Modifier) {

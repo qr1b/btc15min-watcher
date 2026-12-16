@@ -161,10 +161,10 @@ fun MarketScreen(vm: MainViewModel) {
             }
         }
         Spacer(Modifier.height(Space.m))
-        DistanceTrack(dist, settings.auto.cushionUsd.takeIf { settings.auto.cushionEnabled }, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(Space.s))
-        Hairline()
-        KeyValue("Price to beat", Fmt.usd(strike))
+        DistanceTrack(
+            dist, settings.auto.cushionUsd.takeIf { settings.auto.cushionEnabled }, Modifier.fillMaxWidth(),
+            centerLabel = "Beat ${Fmt.usd(strike)}",
+        )
 
         // Ticket
         SectionLabel("Trade")
@@ -277,14 +277,14 @@ private fun Ticket(vm: MainViewModel, s: LiveState, cash: Long, precision: Long)
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    if (ask == null || n == 0) " " else "$n ct · ${Fmt.money(cost)} incl. ${Fmt.money(fee, exact = true)} fee",
+                    if (ask == null || n == 0) " \n " else "${"%,d".format(n)} ct · ${Fmt.money(cost)}\nincl. ${Fmt.money(fee, exact = true)} fee",
                     style = MaterialTheme.typography.bodySmall, color = P.palette.muted,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
         }
     }
-    Note("Buys fill at the ask, sells at the bid. Kalshi taker fee 0.07 x C x P x (1-P), no settlement fee.")
+    Note("Buys fill at the ask, sells at the bid, after Kalshi's taker fee.")
 }
 
 @Composable

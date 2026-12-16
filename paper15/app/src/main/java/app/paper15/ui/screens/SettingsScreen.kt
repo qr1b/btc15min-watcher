@@ -127,9 +127,8 @@ fun SettingsScreen(vm: MainViewModel, requestNotifications: () -> Unit) {
         SectionLabel("Battery")
         KeyValue("Battery optimization", if (exempt) "Unrestricted" else "Optimized (bot may pause)")
         Note(
-            "The bot runs as a foreground service with a quiet notification. Exempting Paper 15 from battery " +
-                "optimization stops Android from pausing it when the screen is off. Some phones (Samsung, Xiaomi, " +
-                "OnePlus) also need the app set to Unrestricted in their own battery settings.",
+            "Exempting Paper 15 keeps the bot running with the screen off. Some phones (Samsung, Xiaomi, " +
+                "OnePlus) also need Unrestricted in their own battery settings.",
         )
         if (!exempt) QuietButton("Allow background running", { batteryAsk = true }, Modifier.fillMaxWidth())
 
@@ -143,12 +142,6 @@ fun SettingsScreen(vm: MainViewModel, requestNotifications: () -> Unit) {
 
 @Composable
 private fun Toggle(title: String, subtitle: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
-        }
-        AppSwitch(value, onChange)
-    }
+    app.paper15.ui.components.SwitchRow(title, value, onChange, subtitle = subtitle)
     Hairline()
 }

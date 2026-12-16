@@ -1,6 +1,12 @@
 package app.paper15.ui.components
 
 import androidx.compose.animation.Animatable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -32,8 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -267,35 +271,68 @@ fun RuleRow(
     onChecked: (Boolean) -> Unit,
     content: (@Composable () -> Unit)? = null,
 ) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
-            }
-            Spacer(Modifier.width(Space.m))
-            AppSwitch(checked, onChecked)
-        }
+    Column(Modifier.fillMaxWidth().animateContentSize().padding(bottom = if (content != null) 12.dp else 0.dp)) {
+        SwitchRow(title, checked, onChecked, subtitle = subtitle)
         if (content != null) {
-            Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth()) { content() }
         }
     }
     Hairline()
 }
 
+/**
+ * One line with a switch on the right; the whole row is the touch target, so the switch
+ * itself can stay small.
+ */
+@Composable
+fun SwitchRow(title: String, checked: Boolean, onChecked: (Boolean) -> Unit, subtitle: String? = null, strong: Boolean = true) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChecked)
+            .padding(vertical = if (subtitle != null) 12.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = if (strong) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+            if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = P.palette.muted)
+            }
+        }
+        Spacer(Modifier.width(Space.m))
+        SwitchMark(checked)
+    }
+}
+
+/** Standalone switch with its own 48dp touch target. Inside a row, prefer [SwitchRow]. */
 @Composable
 fun AppSwitch(checked: Boolean, onChecked: (Boolean) -> Unit) {
-    Switch(
-        checked = checked, onCheckedChange = onChecked,
-        colors = SwitchDefaults.colors(
-            checkedTrackColor = MaterialTheme.colorScheme.primary,
-            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            uncheckedThumbColor = P.palette.muted,
-            uncheckedBorderColor = Color.Transparent,
-        ),
-    )
+    Box(
+        Modifier.size(48.dp).toggleable(value = checked, role = Role.Switch, onValueChange = onChecked),
+        contentAlignment = Alignment.CenterEnd,
+    ) { SwitchMark(checked) }
+}
+
+/**
+ * The drawn switch: a 36x20 track with a sliding knob. Smaller and flatter than the
+ * Material default so rule lists stay dense. Not clickable by itself.
+ */
+@Composable
+fun SwitchMark(checked: Boolean) {
+    val pal = P.palette
+    val on = MaterialTheme.colorScheme.primary
+    val track by animateColorAsState(if (checked) on else MaterialTheme.colorScheme.surfaceContainerHighest, label = "track")
+    val knob by animateColorAsState(if (checked) MaterialTheme.colorScheme.onPrimary else pal.muted, label = "knob")
+    val pos by animateFloatAsState(if (checked) 1f else 0f, tween(160), label = "pos")
+    Canvas(Modifier.size(width = 36.dp, height = 20.dp)) {
+        val r = size.height / 2
+        drawRoundRect(track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
+        val kr = r - 3.dp.toPx()
+        val x = r + (size.width - 2 * r) * pos
+        drawCircle(knob, kr, Offset(x, r))
+    }
 }
 
 @Composable
@@ -320,8 +357,9 @@ fun Tag(text: String, color: Color) {
         style = MaterialTheme.typography.labelSmall,
         color = color,
         modifier = Modifier
-            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 1.dp),
+            .clip(RoundedCornerShape(4.dp))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
 
@@ -399,7 +437,7 @@ private fun Modifier.fillMaxHeight6() = this.then(Modifier.height(6.dp))
  * for the current price, scaled so the marker stays on the track.
  */
 @Composable
-fun DistanceTrack(distance: Double?, cushion: Double?, modifier: Modifier = Modifier) {
+fun DistanceTrack(distance: Double?, cushion: Double?, modifier: Modifier = Modifier, centerLabel: String = "Price to beat") {
     val pal = P.palette
     val scale = maxOf(100.0, kotlin.math.abs(distance ?: 0.0) * 1.25, (cushion ?: 0.0) * 1.5)
     val mark = if (distance == null) null else if (distance >= 0) pal.up else pal.down
@@ -423,7 +461,7 @@ fun DistanceTrack(distance: Double?, cushion: Double?, modifier: Modifier = Modi
             val st = MaterialTheme.typography.labelSmall
             Text("-$${scale.toLong()}", style = st, color = pal.muted)
             Spacer(Modifier.weight(1f))
-            Text("Price to beat", style = st, color = pal.muted)
+            Text(centerLabel, style = st, color = pal.muted)
             Spacer(Modifier.weight(1f))
             Text("+$${scale.toLong()}", style = st, color = pal.muted)
         }
@@ -480,3 +518,34 @@ fun Note(text: String, modifier: Modifier = Modifier) {
 }
 
 val Arr = Arrangement.spacedBy(Space.s)
+
+/**
+ * A folded section: a title row with a chevron; [content] shows when opened. Used for
+ * explanations that matter once and then get in the way.
+ */
+@Composable
+fun Disclosure(title: String, modifier: Modifier = Modifier, initiallyOpen: Boolean = false, content: @Composable () -> Unit) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable(title) { mutableStateOf(initiallyOpen) }
+    val rot by animateFloatAsState(if (open) 180f else 0f, label = "chev")
+    Column(modifier.fillMaxWidth().animateContentSize()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { open = !open }.padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Icon(painterResource(R.drawable.ic_expand), if (open) "Hide" else "Show", tint = P.palette.muted, modifier = Modifier.size(20.dp).rotate(rot))
+        }
+        if (open) {
+            content()
+            Spacer(Modifier.height(Space.s))
+        }
+    }
+}
+
+/** A quiet block for a short summary: raised background, no border, no shadow. */
+@Composable
+fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(P.palette.raised).padding(Space.m),
+    ) { content() }
+}
