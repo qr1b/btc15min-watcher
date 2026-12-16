@@ -253,8 +253,10 @@ class TradingCore(
                 val msg = "${d.reason.label}: sold ${pos.contracts} ${side.label} at ${Fmt.pct(d.price)}, ${Fmt.signedMoney(pnl)}"
                 _state.update { it.copy(lastBotAction = msg) }
                 if (settings.value.notifyTrades) notifier.trade("Auto sell", msg)
+                onAutoClosed(pnl, "${d.reason.label} on ${side.label}")
             }
         }
+        if (!settings.value.botEnabled) return@withLock
 
         val entries = lots.count { it.auto }
         when (val e = engine.evaluateEntry(snap, cfg, entries, cashCc())) {
@@ -271,7 +273,7 @@ class TradingCore(
 
     // ---------------- Settlement ----------------
 
-    private suspend fun settlePending(now: Long) {
+    internal suspend fun settlePending(now: Long) {
         val pending = db.trades().awaitingSettlement(now)
         if (pending.isEmpty()) return
         for ((ticker, lots) in pending.groupBy { it.ticker }) {
@@ -282,9 +284,15 @@ class TradingCore(
                 if (fresh.isEmpty()) return@withLock
                 val close = fresh.first().closeTs
                 val strike = fresh.first().strike
+                // Only a first close counts for "stop after a loss": lots already settled
+                // provisionally were counted then.
+                val autoOpen = fresh.filter { it.isOpen && it.auto }
                 if (official != null) {
                     val changed = fresh.filter { it.status == TradeStatus.PROVISIONAL && it.result != official.kalshi }
                     val pnl = settleLots(fresh, official, TradeStatus.SETTLED)
+                    if (autoOpen.isNotEmpty()) {
+                        onAutoClosed(autoOpen.sumOf { Settlement.pnlCc(it.sideEnum, it.contracts, it.costCc, official) }, "Settled ${official.label}")
+                    }
                     if (settings.value.notifySettlements) {
                         val note = if (changed.isNotEmpty()) " (corrected from provisional)" else ""
                         if (fresh.any { it.isOpen } || changed.isNotEmpty()) {
@@ -298,6 +306,9 @@ class TradingCore(
                             ?.let { if (it >= strike) Side.UP else Side.DOWN }
                     if (guess != null) {
                         val pnl = settleLots(fresh.filter { it.isOpen }, guess, TradeStatus.PROVISIONAL)
+                        if (autoOpen.isNotEmpty()) {
+                            onAutoClosed(autoOpen.sumOf { Settlement.pnlCc(it.sideEnum, it.contracts, it.costCc, guess) }, "Provisionally settled ${guess.label}")
+                        }
                         if (settings.value.notifySettlements) {
                             notifier.settlement("Provisionally ${guess.label}", "$ticker: ${Fmt.signedMoney(pnl)} from Coinbase; awaiting Kalshi")
                         }
@@ -308,6 +319,20 @@ class TradingCore(
     }
 
     // ---------------- Helpers ----------------
+
+    /**
+     * Called when auto positions close (sold or settled) with their combined P&L. With
+     * "stop after a loss" on, a loss switches the bot off; the foreground service sees
+     * that and stops itself. The user turns it back on in the Auto tab.
+     */
+    private fun onAutoClosed(pnlCc: Cc, what: String) {
+        val st = settings.value
+        if (pnlCc >= 0 || !st.stopAfterLoss || !st.botEnabled) return
+        settings.update { it.copy(botEnabled = false) }
+        val msg = "$what: ${Fmt.signedMoney(pnlCc)}. Auto is off until you turn it back on."
+        _state.update { it.copy(botStatus = "Off", lastBotAction = "Stopped after a loss. $msg") }
+        notifier.trade("Auto stopped after a loss", msg)
+    }
 
     private fun newLot(m: KMarket, side: Side, contracts: Int, price: Int, fee: Cc, auto: Boolean) = TradeEntity(
         ticker = m.ticker, closeTs = m.closeTs, strike = m.strike ?: 0.0, side = side.name, contracts = contracts,

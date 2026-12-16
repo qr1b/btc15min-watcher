@@ -45,6 +45,11 @@ class BotService : Service() {
         c.core.acquire(HOLDER)
         statusJob = scope.launch {
             while (isActive) {
+                // The bot can switch itself off (stop after a loss); then the service goes too.
+                if (!c.settings.value.botEnabled) {
+                    stopSelf()
+                    break
+                }
                 // Re-arm a bounded wake lock each cycle rather than holding one forever.
                 wakeLock?.acquire(WAKE_MS)
                 val s = c.core.state.value

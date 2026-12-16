@@ -57,7 +57,7 @@ open class KalshiApi(private val http: Http = Http(), private val base: String =
     suspend fun openMarkets(series: String = SERIES): List<KMarket> =
         markets("$base/markets?series_ticker=$series&status=open&limit=20").sortedBy { it.closeTs }
 
-    suspend fun market(ticker: String): KMarket =
+    open suspend fun market(ticker: String): KMarket =
         parseMarket(http.getJson("$base/markets/${enc(ticker)}").obj()?.o("market") ?: error("No market $ticker"))
 
     /** Best bids from the live order book (never the cached market payload). */

@@ -240,6 +240,14 @@ fun AutoScreen(vm: MainViewModel, requestNotifications: () -> Unit, openBacktest
         }
         Note("Exit rules manage the bot's own positions. Manual positions are yours to close.")
 
+        SectionLabel("Safety")
+        RuleRow(
+            "Stop after a loss",
+            "Turn Auto off as soon as one of its trades closes at a loss, sold or settled. You get a notification; turn it back on above.",
+            settings.stopAfterLoss, { v -> vm.updateSettings { it.copy(stopAfterLoss = v) } },
+        )
+        Note("Live bot only: backtests and the optimizer ignore this.")
+
         SectionLabel("Research")
         NavRow("Backtest and optimize", "Replay these rules on settled markets", openBacktest)
         Spacer(Modifier.height(Space.xl))
